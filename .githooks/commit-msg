@@ -1,0 +1,24 @@
+#!/bin/sh
+# CLAUDE.md's commit shape: a subject of at most 72 columns, a blank line, then a body
+# saying what changed and why this change. Merges, reverts and fixups are exempt.
+msg=$(grep -v '^#' "$1")
+subject=$(printf '%s\n' "$msg" | sed -n 1p)
+second=$(printf '%s\n' "$msg" | sed -n 2p)
+body=$(printf '%s\n' "$msg" | sed 1,2d | grep -v -E '^[A-Za-z-]+: |^$')
+lines=$(printf '%s\n' "$body" | grep -c .)
+
+fail() {
+  echo "commit-msg: $1" >&2
+  exit 1
+}
+
+case "$subject" in
+  Merge*|Revert*|fixup!*|squash!*|amend!*) exit 0 ;;
+esac
+
+[ ${#subject} -le 72 ] || fail "subject is ${#subject} columns; keep it to 72"
+[ -z "$second" ] || fail "the second line must be blank, between subject and body"
+[ "$lines" -gt 0 ] || fail "no body; say what changed and why this change"
+[ "$lines" -le 12 ] || echo "commit-msg: $lines body lines; CLAUDE.md asks for about 3-8, \
+and reasoning that outlives the change belongs in a document" >&2
+exit 0

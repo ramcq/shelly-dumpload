@@ -1,0 +1,16 @@
+#!/bin/sh
+# The documentation lint on the staged lines, then the tests on the staged tree: the
+# working tree may hold another session's edits. Enable: git config core.hooksPath .githooks
+set -e
+root=$(git rev-parse --show-toplevel)
+
+node "$root/tools/lint-docs.js" --cached
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/shelly-pre-commit.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+git checkout-index --all --prefix="$tmp/tree/"
+if ! node --test "$tmp/tree/tests/" >"$tmp/log" 2>&1; then
+  grep -E '^not ok|^# (pass|fail)' "$tmp/log" | grep -v '# TODO' >&2
+  echo "pre-commit: node --test tests/ fails on the staged tree" >&2
+  exit 1
+fi

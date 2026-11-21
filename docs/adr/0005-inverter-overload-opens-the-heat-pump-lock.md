@@ -8,9 +8,9 @@ immersions' overload rung and headroom check, with the heat pump's figure.
 ## Why
 
 The Quattros switch off about a minute after an overload warning, and a faulted Quattro does
-not take the generator's input ([POWER.md](../../POWER.md#inverter-capacity)). The heat pump is the largest load the scripts
-control, and it was shed only once VE.Bus left Inverting, which a faulted Quattro does too
-late.
+not take the generator's input ([POWER.md](../../POWER.md#inverter-capacity)). The heat
+pump is the largest load the scripts control, and it was shed only once VE.Bus left
+Inverting, which a faulted Quattro does too late.
 
 ## Rejected
 
