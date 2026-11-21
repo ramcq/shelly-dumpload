@@ -40,6 +40,15 @@ function loadShortageLead() {
   return loadRelay(HEAT_PUMP_ENABLE);
 }
 
+// The shortage band, read from the script so a threshold change moves the tests with it.
+// "the shortage lead has no SOC band of its own" is the one test that pins the numbers.
+const SHORTAGE = load(DUMP, HEAT_PUMP_ENABLE).mod.config.shortage;
+const LOW_SOC = SHORTAGE.lowSoc;   // at or below: short
+const HIGH_SOC = SHORTAGE.highSoc; // at or above: not
+const SHORT_SOC = LOW_SOC - 10;
+const MID_SOC = Math.round((LOW_SOC + HIGH_SOC) / 2);
+const FULL_SOC = HIGH_SOC + 5;
+
 function victron(mod, key, value) {
   mod.processMqttMessage(
     "N/" + PORTAL + "/" + mod.config.topics[key],
@@ -163,52 +172,52 @@ test("a threshold component left behind on a device is not read", () => {
 
 // See CONTROLS.md#shortage
 
-test("at or below 40 the system is short whatever is generating", () => {
+test(`at or below ${LOW_SOC} the system is short whatever is generating`, () => {
   const { mod } = loadShortageLead();
   victron(mod, "vebusState", INVERTING);
   victron(mod, "acGeneration", 8000);
-  victron(mod, "batterySOC", 40);
+  victron(mod, "batterySOC", LOW_SOC);
 
   assert.strictEqual(mod.inShortage(), true,
     "twenty points above the generator autostart, generation is no longer the question");
 });
 
-test("recovering past 40 does not release the lock", () => {
+test(`recovering past ${LOW_SOC} does not release the lock`, () => {
   const { mod, calls } = loadShortageLead();
   settle(mod, true);
   victron(mod, "vebusState", INVERTING);
   victron(mod, "acGeneration", 1500); // generating, but less than the heat pump draws
-  victron(mod, "batterySOC", 41);
+  victron(mod, "batterySOC", LOW_SOC + 1);
   mod.checkSystemState();
 
-  victron(mod, "batterySOC", 40);
+  victron(mod, "batterySOC", LOW_SOC);
   mod.checkSystemState();
-  assert.deepStrictEqual(switchCommands(calls), [false], "40% did not lock the heat pump");
+  assert.deepStrictEqual(switchCommands(calls), [false], LOW_SOC + "% did not lock the heat pump");
   settle(mod, false); // the relay opened; the harness never runs the callback that says so
 
-  victron(mod, "batterySOC", 41);
+  victron(mod, "batterySOC", LOW_SOC + 1);
   mod.checkSystemState();
-  victron(mod, "batterySOC", 45);
+  victron(mod, "batterySOC", LOW_SOC + 5);
   mod.checkSystemState();
 
   assert.deepStrictEqual(switchCommands(calls), [false],
     "the lock released as soon as the shed load let the battery gain a point");
 });
 
-test("the lock is held until 90, not until generation returns", () => {
+test(`the lock is held until ${HIGH_SOC}, not until generation returns`, () => {
   const { mod, calls } = loadShortageLead();
   settle(mod, true);
   victron(mod, "vebusState", INVERTING);
-  victron(mod, "batterySOC", 25);
+  victron(mod, "batterySOC", SHORT_SOC);
   mod.checkSystemState();
   settle(mod, false);
 
   victron(mod, "acGeneration", 8000);
-  victron(mod, "batterySOC", 89);
+  victron(mod, "batterySOC", HIGH_SOC - 1);
   mod.checkSystemState();
-  assert.deepStrictEqual(switchCommands(calls), [false], "89% is not 90%");
+  assert.deepStrictEqual(switchCommands(calls), [false], (HIGH_SOC - 1) + "% is not " + HIGH_SOC + "%");
 
-  victron(mod, "batterySOC", 90);
+  victron(mod, "batterySOC", HIGH_SOC);
   mod.checkSystemState();
   assert.deepStrictEqual(switchCommands(calls), [false, true]);
 });
@@ -217,7 +226,7 @@ test("a controller starting mid-band assumes shortage", () => {
   const { mod, calls } = loadShortageLead();
   settle(mod, true);
   victron(mod, "vebusState", INVERTING);
-  victron(mod, "batterySOC", 60);
+  victron(mod, "batterySOC", MID_SOC);
 
   mod.checkSystemState();
   assert.deepStrictEqual(switchCommands(calls), [false],
@@ -229,7 +238,7 @@ test("generation resolves a mid-band start the other way", () => {
   settle(mod, true); // the heat pump was running when the script restarted
   victron(mod, "vebusState", INVERTING);
   victron(mod, "acGeneration", 3000);
-  victron(mod, "batterySOC", 60);
+  victron(mod, "batterySOC", MID_SOC);
 
   mod.checkSystemState();
   assert.deepStrictEqual(switchCommands(calls), [],
@@ -240,47 +249,47 @@ test("generation resolves a mid-band start the other way", () => {
 test("generation does not release a lock that was resolved by the thresholds", () => {
   const { mod } = loadShortageLead();
   victron(mod, "vebusState", INVERTING);
-  victron(mod, "batterySOC", 29);
+  victron(mod, "batterySOC", SHORT_SOC);
   mod.checkSystemState();
 
   victron(mod, "acGeneration", 8000);
-  victron(mod, "batterySOC", 50);
+  victron(mod, "batterySOC", MID_SOC);
   mod.checkSystemState();
 
   assert.strictEqual(mod.inShortage(), true,
-    "generation only settles a latch that was never resolved, not one 40% set");
+    "generation only settles a latch that was never resolved, not one " + LOW_SOC + "% set");
 });
 
-test("a generator run that clears mid-band returns to the latch, not to 90", () => {
+test(`a generator run that clears mid-band returns to the latch, not to ${HIGH_SOC}`, () => {
   const { mod } = loadShortageLead();
   victron(mod, "vebusState", INVERTING);
   victron(mod, "acGeneration", 3000);
-  victron(mod, "batterySOC", 95);
+  victron(mod, "batterySOC", FULL_SOC);
   mod.checkSystemState();
 
   victron(mod, "vebusState", PASSTHRU); // the generator starts
-  victron(mod, "batterySOC", 60);
+  victron(mod, "batterySOC", MID_SOC);
   mod.checkSystemState();
   assert.strictEqual(mod.inShortage(), true);
 
   victron(mod, "vebusState", INVERTING); // and stops
   mod.checkSystemState();
   assert.strictEqual(mod.inShortage(), false,
-    "a passthrough that clears must not leave the heat pump locked until 90%");
+    "a passthrough that clears must not leave the heat pump locked until " + HIGH_SOC + "%");
 });
 
 test("the SOC terms settle the latch before any VE.Bus reading arrives", () => {
   const { mod } = loadShortageLead();
-  victron(mod, "batterySOC", 25);
+  victron(mod, "batterySOC", SHORT_SOC);
 
   assert.strictEqual(mod.state.shortageLatch, true,
     "the VE.Bus term gated the latch instead of overlaying it");
 });
 
-test("at or above 90 it is not, whatever is generating", () => {
+test(`at or above ${HIGH_SOC} it is not, whatever is generating`, () => {
   const { mod } = loadShortageLead();
   victron(mod, "vebusState", INVERTING);
-  victron(mod, "batterySOC", 90); // night: no generation at all
+  victron(mod, "batterySOC", HIGH_SOC); // night: no generation at all
 
   assert.strictEqual(mod.inShortage(), false,
     "a full battery at night is not a shortage");
@@ -289,7 +298,7 @@ test("at or above 90 it is not, whatever is generating", () => {
 test("between the two, generation settles a controller that has just started", () => {
   const { mod } = loadShortageLead();
   victron(mod, "vebusState", INVERTING);
-  victron(mod, "batterySOC", 50);
+  victron(mod, "batterySOC", MID_SOC);
   assert.strictEqual(mod.inShortage(), true,
     "nothing seen coming in yet, and no way to know which way the battery was going");
 
@@ -299,13 +308,13 @@ test("between the two, generation settles a controller that has just started", (
   victron(mod, "acGeneration", 0);
   assert.strictEqual(mod.inShortage(), false,
     "generation settles the question once; after that only the thresholds move it, so " +
-    "losing the hydro at 50% runs the battery down to 40 rather than shedding on the spot");
+    "losing the hydro mid-band runs the battery down to " + LOW_SOC + " rather than shedding on the spot");
 });
 
 test("an idle turbine reporting its own draw is not generation", () => {
   const { mod } = loadShortageLead();
   victron(mod, "vebusState", INVERTING);
-  victron(mod, "batterySOC", 50);
+  victron(mod, "batterySOC", MID_SOC);
   victron(mod, "dcGeneration", -40);
 
   assert.strictEqual(mod.inShortage(), true);
@@ -325,11 +334,11 @@ test("an immersion does not work shortage out for itself", () => {
 
 // ===== Entering shortage =====
 
-test("SOC below 40 locks the heat pump immediately", () => {
+test(`SOC below ${LOW_SOC} locks the heat pump immediately`, () => {
   const { mod, calls } = loadShortageLead();
   settle(mod, true);
   victron(mod, "vebusState", INVERTING);
-  victron(mod, "batterySOC", 39);
+  victron(mod, "batterySOC", LOW_SOC - 1);
 
   mod.checkSystemState();
   assert.deepStrictEqual(switchCommands(calls), [false]);
@@ -338,7 +347,7 @@ test("SOC below 40 locks the heat pump immediately", () => {
 test("anything other than inverting locks the heat pump", () => {
   const { mod, calls } = loadShortageLead();
   settle(mod, true);
-  victron(mod, "batterySOC", 95);
+  victron(mod, "batterySOC", FULL_SOC);
   victron(mod, "vebusState", PASSTHRU);
 
   mod.checkSystemState();
@@ -348,7 +357,7 @@ test("anything other than inverting locks the heat pump", () => {
 test("a lost broker counts as not inverting", () => {
   const { mod, calls } = loadShortageLead();
   settle(mod, true);
-  victron(mod, "batterySOC", 95);
+  victron(mod, "batterySOC", FULL_SOC);
   victron(mod, "vebusState", INVERTING);
   mod.resetMqttData();
 
@@ -377,7 +386,7 @@ test("a faulted Fröling keeps the heat pump running through a battery shortage"
   settle(mod, true);
   victron(mod, "vebusState", INVERTING);
   froeling(mod, FURNACE_FAULT);
-  victron(mod, "batterySOC", 29);
+  victron(mod, "batterySOC", SHORT_SOC);
 
   mod.checkSystemState();
   assert.deepStrictEqual(switchCommands(calls), []);
@@ -386,7 +395,7 @@ test("a faulted Fröling keeps the heat pump running through a battery shortage"
 test("a faulted Fröling keeps the heat pump running on the generator", () => {
   const { mod, calls } = loadShortageLead();
   settle(mod, true);
-  victron(mod, "batterySOC", 25);
+  victron(mod, "batterySOC", SHORT_SOC);
   victron(mod, "vebusState", PASSTHRU);
   froeling(mod, STOKER_FAULT);
 
@@ -398,7 +407,7 @@ test("a fault arriving mid-shortage unlocks the heat pump", () => {
   const { mod, calls } = loadShortageLead();
   settle(mod, false);
   victron(mod, "vebusState", INVERTING);
-  victron(mod, "batterySOC", 29);
+  victron(mod, "batterySOC", SHORT_SOC);
   froeling(mod, FURNACE_FAULT);
 
   assert.deepStrictEqual(switchCommands(calls), [true]);
@@ -408,7 +417,7 @@ test("a fault cleared mid-shortage locks the heat pump again", () => {
   const { mod, calls } = loadShortageLead();
   settle(mod, true);
   victron(mod, "vebusState", INVERTING);
-  victron(mod, "batterySOC", 29);
+  victron(mod, "batterySOC", SHORT_SOC);
   froeling(mod, FURNACE_FAULT);
   mod.checkSystemState();
 
@@ -420,7 +429,7 @@ test("a boiler retrying after an error is not faulted", () => {
   const { mod, calls } = loadShortageLead();
   settle(mod, true);
   victron(mod, "vebusState", INVERTING);
-  victron(mod, "batterySOC", 29);
+  victron(mod, "batterySOC", SHORT_SOC);
   froeling(mod, ERROR_REMEDY);
 
   mod.checkSystemState();
@@ -431,7 +440,7 @@ test("a fault code held by a disconnected bridge is not a fault", () => {
   const { mod, calls } = loadShortageLead();
   settle(mod, true);
   victron(mod, "vebusState", INVERTING);
-  victron(mod, "batterySOC", 29);
+  victron(mod, "batterySOC", SHORT_SOC);
   froeling(mod, FURNACE_FAULT, false);
 
   mod.checkSystemState();
@@ -442,7 +451,7 @@ test("a lost broker forgets the fault", () => {
   const { mod, calls } = loadShortageLead();
   settle(mod, true);
   victron(mod, "vebusState", INVERTING);
-  victron(mod, "batterySOC", 29);
+  victron(mod, "batterySOC", SHORT_SOC);
   froeling(mod, FURNACE_FAULT);
   mod.resetMqttData();
 
@@ -456,7 +465,7 @@ test("a bridge that vanishes forgets the fault", () => {
     const { mod, calls } = loadShortageLead();
     settle(mod, true);
     victron(mod, "vebusState", INVERTING);
-    victron(mod, "batterySOC", 29);
+    victron(mod, "batterySOC", SHORT_SOC);
     froeling(mod, FURNACE_FAULT);
     mod.checkSystemState();
 
@@ -471,7 +480,7 @@ test("the lock follows the fault on the message, not the next poll", () => {
   const { mod, calls } = loadShortageLead();
   settle(mod, false);
   victron(mod, "vebusState", INVERTING);
-  victron(mod, "batterySOC", 29);
+  victron(mod, "batterySOC", SHORT_SOC);
 
   froeling(mod, FURNACE_FAULT);
   assert.deepStrictEqual(switchCommands(calls), [true]);
@@ -484,11 +493,11 @@ test("the lock follows the fault on the message, not the next poll", () => {
 test("the status says the fault is keeping the heat pump running", () => {
   const { mod } = loadShortageLead();
   victron(mod, "vebusState", INVERTING);
-  victron(mod, "batterySOC", 29);
+  victron(mod, "batterySOC", SHORT_SOC);
   froeling(mod, FURNACE_FAULT);
 
   const text = statusText(mod);
-  assert.match(text, /SHORTAGE: SOC 29%/);
+  assert.ok(text.indexOf("SHORTAGE: SOC " + SHORT_SOC + "%") >= 0, text);
   assert.match(text, /Fröling faulted \(0\), heat pump kept running/);
 });
 
@@ -520,11 +529,11 @@ test("only the shortage lead follows the Fröling, and it keeps asking until hea
 
 // ===== Leaving shortage =====
 
-test("SOC recovering to 90 unlocks the heat pump", () => {
+test(`SOC recovering to ${HIGH_SOC} unlocks the heat pump`, () => {
   const { mod, calls } = loadShortageLead();
   settle(mod, false);
   victron(mod, "vebusState", INVERTING);
-  victron(mod, "batterySOC", 90);
+  victron(mod, "batterySOC", HIGH_SOC);
 
   mod.checkSystemState();
   assert.deepStrictEqual(switchCommands(calls), [true]);
@@ -534,11 +543,11 @@ test("a partial recovery leaves the heat pump locked", () => {
   const { mod, calls } = loadShortageLead();
   settle(mod, false);
   victron(mod, "vebusState", INVERTING);
-  victron(mod, "batterySOC", 89);
+  victron(mod, "batterySOC", HIGH_SOC - 1);
 
   mod.checkSystemState();
   assert.deepStrictEqual(switchCommands(calls), [],
-    "89% is what a generator run can reach; only hydro or solar passes 90");
+    "a generator run stops short of " + HIGH_SOC + "%; only hydro or solar passes it");
 });
 
 test("the heat pump does not wait for generation", () => {
@@ -547,7 +556,7 @@ test("the heat pump does not wait for generation", () => {
   victron(mod, "vebusState", INVERTING);
   victron(mod, "acGeneration", 0);
   victron(mod, "dcGeneration", 0);
-  victron(mod, "batterySOC", 95);
+  victron(mod, "batterySOC", FULL_SOC);
 
   mod.checkSystemState();
   assert.deepStrictEqual(switchCommands(calls), [true],
@@ -559,7 +568,7 @@ test("a negative generation reading does not hold the heat pump locked", () => {
   settle(mod, false);
   victron(mod, "vebusState", INVERTING);
   victron(mod, "dcGeneration", -40); // an idle turbine reporting its own draw
-  victron(mod, "batterySOC", 95);
+  victron(mod, "batterySOC", FULL_SOC);
 
   mod.checkSystemState();
   assert.deepStrictEqual(switchCommands(calls), [true]);
@@ -573,7 +582,7 @@ test("inverter overload locks the heat pump on the MQTT message", () => {
   const { mod, calls } = loadShortageLead();
   settle(mod, true);
   victron(mod, "vebusState", INVERTING);
-  victron(mod, "batterySOC", 95);
+  victron(mod, "batterySOC", FULL_SOC);
   victron(mod, "inverterOutput", 14000);
 
   assert.deepStrictEqual(switchCommands(calls), [false],
@@ -584,7 +593,7 @@ test("the poll locks the heat pump on an overload the fast path did not act on",
   const { mod, calls } = loadShortageLead();
   settle(mod, false);
   victron(mod, "vebusState", INVERTING);
-  victron(mod, "batterySOC", 95);
+  victron(mod, "batterySOC", FULL_SOC);
   victron(mod, "inverterOutput", 14000); // arrives with the lock open: nothing to shed
 
   settle(mod, true); // closed since, by a reboot's initial_state
@@ -596,7 +605,7 @@ test("the lock closes only with room for the heat pump's highest draw", () => {
   const { mod, calls } = loadShortageLead();
   settle(mod, false);
   victron(mod, "vebusState", INVERTING);
-  victron(mod, "batterySOC", 95);
+  victron(mod, "batterySOC", FULL_SOC);
 
   victron(mod, "inverterOutput", 6000); // 6 kW + 7.5 kW is over 13 kW
   mod.checkSystemState();
@@ -611,7 +620,7 @@ test("the lock closes only with room for the heat pump's highest draw", () => {
 test("the headroom check also holds the lock after a VE.Bus fault is reset", () => {
   const { mod, calls } = loadShortageLead();
   settle(mod, false);
-  victron(mod, "batterySOC", 95);
+  victron(mod, "batterySOC", FULL_SOC);
   victron(mod, "vebusState", 2); // Fault: the AC output is dead
   victron(mod, "inverterOutput", 0);
   mod.checkSystemState();
@@ -628,7 +637,7 @@ test("a running heat pump is not locked for want of headroom", () => {
   const { mod, calls } = loadShortageLead();
   settle(mod, true);
   victron(mod, "vebusState", INVERTING);
-  victron(mod, "batterySOC", 95);
+  victron(mod, "batterySOC", FULL_SOC);
   victron(mod, "inverterOutput", 12000); // the heat pump is already part of this
 
   mod.checkSystemState();
@@ -640,7 +649,7 @@ test("a faulted Fröling does not keep the heat pump running through overload", 
   const { mod, calls } = loadShortageLead();
   settle(mod, true);
   victron(mod, "vebusState", INVERTING);
-  victron(mod, "batterySOC", 20);
+  victron(mod, "batterySOC", SHORT_SOC);
   mod.processMqttMessage("N/" + PORTAL + "/" + mod.config.froeling.connected,
     JSON.stringify({ value: 1 }));
   mod.processMqttMessage("N/" + PORTAL + "/" + mod.config.froeling.furnaceStatus,
@@ -657,11 +666,11 @@ test("overload does not touch the SOC latch", () => {
   const { mod } = loadShortageLead();
   settle(mod, true);
   victron(mod, "vebusState", INVERTING);
-  victron(mod, "batterySOC", 95);
+  victron(mod, "batterySOC", FULL_SOC);
   victron(mod, "inverterOutput", 14000);
 
   assert.strictEqual(mod.state.shortageLatch, false,
-    "overload lasts as long as the house load does, not until the battery reaches 90%");
+    "overload lasts as long as the house load does, not until the battery reaches " + HIGH_SOC + "%");
 });
 
 test("the shortage lead's banner names its own headroom figure", () => {
@@ -677,7 +686,7 @@ test("the manual time switch cannot unlock the heat pump", () => {
   const { mod, calls } = loadShortageLead();
   settle(mod, false);
   victron(mod, "vebusState", INVERTING);
-  victron(mod, "batterySOC", 20);
+  victron(mod, "batterySOC", SHORT_SOC);
   mod.state.inputIsActive = true;
   mod.state.leadInputActive = true;
 
@@ -1426,4 +1435,72 @@ test("a device that cannot read its own uptime lets no interval elapse", () => {
 
   assert.deepStrictEqual(switchCommands(calls), [],
     "an unreadable clock was treated as a clock that had run on");
+});
+
+// ===== Through the broker =====
+
+// These run the path a device takes: setup, a broker message on a subscribed topic, the
+// poll timer, and the Switch.Set reply. A behaviour that only holds when a test calls
+// checkSystemState() by hand fails here.
+
+// A booted shortage lead with the heat pump running and the Cerbo heard
+function bootedShortageLead() {
+  const loaded = loadShortageLead();
+  loaded.statuses["switch:0"] = { id: 0, output: true };
+  loaded.boot();
+  sendVictron(loaded, "vebusState", INVERTING);
+  sendVictron(loaded, "inverterOutput", 500);
+  return loaded;
+}
+
+function sendVictron(loaded, key, value) {
+  loaded.deliver("N/" + PORTAL + "/" + loaded.mod.config.topics[key], { value: value });
+}
+
+function sendFroeling(loaded, key, payload) {
+  loaded.deliver("N/" + PORTAL + "/" + loaded.mod.config.froeling[key], payload);
+}
+
+test("through the broker: a shortage locks the heat pump on the poll, and the reply sticks", () => {
+  const loaded = bootedShortageLead();
+  sendVictron(loaded, "batterySOC", SHORT_SOC);
+  loaded.runTimers();
+  assert.deepStrictEqual(switchCommands(loaded.calls), [false]);
+
+  loaded.answer("Switch.Set");
+  loaded.statuses["switch:0"] = { id: 0, output: false };
+  loaded.runTimers();
+  assert.deepStrictEqual(switchCommands(loaded.calls), [false],
+    "the poll after the relay reported open commanded it again");
+
+  sendVictron(loaded, "batterySOC", HIGH_SOC);
+  loaded.runTimers();
+  assert.deepStrictEqual(switchCommands(loaded.calls), [false, true]);
+});
+
+test("through the broker: a Fröling fault unlocks a short heat pump on the message", () => {
+  const loaded = bootedShortageLead();
+  sendVictron(loaded, "batterySOC", SHORT_SOC);
+  loaded.runTimers();
+  loaded.answer("Switch.Set");
+  loaded.statuses["switch:0"] = { id: 0, output: false };
+
+  sendFroeling(loaded, "connected", { value: 1 });
+  sendFroeling(loaded, "furnaceStatus", { value: FURNACE_FAULT });
+  assert.deepStrictEqual(switchCommands(loaded.calls), [false, true],
+    "the fault waited for the poll");
+});
+
+test("through the broker: a bridge that vanishes forgets the fault", () => {
+  const loaded = bootedShortageLead();
+  sendVictron(loaded, "batterySOC", SHORT_SOC);
+  sendFroeling(loaded, "connected", { value: 1 });
+  sendFroeling(loaded, "furnaceStatus", { value: FURNACE_FAULT });
+  loaded.runTimers();
+  assert.deepStrictEqual(switchCommands(loaded.calls), [],
+    "a faulted Fröling keeps the heat pump running");
+
+  sendFroeling(loaded, "furnaceStatus", "");
+  assert.deepStrictEqual(switchCommands(loaded.calls), [false],
+    "a held fault kept the heat pump on after the bridge was gone");
 });

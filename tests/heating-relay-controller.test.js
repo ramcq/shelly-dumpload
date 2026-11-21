@@ -418,3 +418,28 @@ test("keepalives keep asking until each silent reading arrives", () => {
   assert.ok(published[0].payload.indexOf("suppress-republish") >= 0);
   assert.strictEqual(published.length, 1);
 });
+
+// ===== Through the broker =====
+
+// Setup, broker messages on subscribed topics, the poll timer and the Switch.Set reply:
+// the path a device takes. See tests/harness.js.
+
+test("through the broker: a DHW demand releases the boiler on the poll", () => {
+  const loaded = loadRelease();
+  loaded.boot();
+  loaded.deliver(HP_LOCK, { id: 0, output: true });
+  loaded.deliver("N/" + PORTAL + "/" + loaded.mod.config.topics.boilerOperating,
+    { value: STOPPED });
+  loaded.deliver(DHW_CLOCK, { id: 0, state: false });
+  loaded.runTimers();
+  assert.deepStrictEqual(switchCommands(loaded.calls), []);
+
+  loaded.deliver(DHW_CLOCK, { id: 0, state: true });
+  loaded.runTimers();
+  assert.deepStrictEqual(switchCommands(loaded.calls), [true]);
+
+  loaded.answer("Switch.Set");
+  loaded.runTimers();
+  assert.deepStrictEqual(switchCommands(loaded.calls), [true],
+    "the poll after the relay reported closed commanded it again");
+});

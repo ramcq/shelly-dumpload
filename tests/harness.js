@@ -2,7 +2,9 @@
 // Copyright (c) 2025-2026 Robert McQueen
 //
 // Loads a controller script under stubbed Shelly globals and appends an exports line.
-// Shelly.call never calls back, so init() stalls after resolving device identity.
+// Shelly.call calls back only when a test answers it, so init() stalls after resolving
+// device identity. deliver(), runTimers() and answer() drive the path a device takes:
+// broker message, poll, RPC reply. A test of behaviour uses them, not internals.
 
 const fs = require("fs");
 const os = require("os");
@@ -107,6 +109,7 @@ function sysStatus() {
 function load(scriptName, deviceId) {
   const published = [];
   const subscribed = [];
+  const subscriptions = [];
   const calls = [];
   const timers = [];
   const handlers = {};
@@ -125,7 +128,7 @@ function load(scriptName, deviceId) {
 
   const stubs = {
     Shelly: {
-      // Recorded, never called back; a test may invoke cb itself.
+      // Recorded; called back by answer().
       call: function (method, params, cb) { calls.push({ method, params, cb }); },
       // Recorded so a test can deliver device events.
       addStatusHandler: function (fn) { handlers.status = fn; },
@@ -137,7 +140,10 @@ function load(scriptName, deviceId) {
       },
     },
     MQTT: {
-      subscribe: function (topic) { subscribed.push(topic); },
+      subscribe: function (topic, cb) {
+        subscribed.push(topic);
+        subscriptions.push({ topic: topic, cb: cb });
+      },
       publish: function (topic, payload) { published.push({ topic, payload }); },
       setConnectHandler: function (fn) { handlers.connect = fn; },
       setDisconnectHandler: function (fn) { handlers.disconnect = fn; },
@@ -172,7 +178,78 @@ function load(scriptName, deviceId) {
     fs.unlinkSync(tmp);
   }
 
-  return { mod, published, subscribed, calls, timers, handlers, statuses };
+  // Deliver a broker message to every subscription matching topic, as the device would.
+  // payload: an object (sent as JSON) or a string ("" is the empty retained message).
+  // Throws if nothing subscribes: an unsubscribed topic never reaches the script.
+  function deliver(topic, payload) {
+    const message = typeof payload === "string" ? payload : JSON.stringify(payload);
+    const matching = subscriptions.filter((s) => topicMatches(s.topic, topic));
+    if (matching.length === 0) {
+      throw new Error("no subscription matches " + topic + "; subscribed: " +
+        subscribed.join(", "));
+    }
+    matching.forEach((s) => s.cb(topic, message));
+  }
+
+  // Fire each repeating timer once (one poll), and one-shot timers not yet fired.
+  function runTimers() {
+    timers.slice().forEach((t) => {
+      if (t.fired && !t.repeat) return;
+      t.fired = true;
+      t.fn();
+    });
+  }
+
+  // Call back every unanswered Shelly.call of `method`, in order. `reply` is the
+  // result, or a function of the call's params returning it; `error` fails the call.
+  // Returns how many calls were answered.
+  function answer(method, reply, error) {
+    let count = 0;
+    calls.forEach((c) => {
+      if (c.method !== method || c.answered) return;
+      c.answered = true;
+      count++;
+      if (!c.cb) return;
+      const result = typeof reply === "function" ? reply(c.params) : (reply || {});
+      if (error) c.cb(null, -1, error);
+      else c.cb(result, 0, "");
+    });
+    return count;
+  }
+
+  // Run setup as on a device whose broker is up: answer the component calls and fire the
+  // setup delays until the script has subscribed and set its poll.
+  function boot() {
+    statuses.mqtt = statuses.mqtt || { connected: true };
+    for (let i = 0; i < 10; i++) {
+      let progressed = answer("Shelly.GetComponents", { components: [] }) +
+        answer("Virtual.Add", {});
+      timers.forEach((t) => {
+        if (t.repeat || t.fired) return;
+        t.fired = true;
+        t.fn();
+        progressed++;
+      });
+      if (progressed === 0) return;
+    }
+    throw new Error("setup did not settle");
+  }
+
+  return {
+    mod, published, subscribed, calls, timers, handlers, statuses,
+    deliver, runTimers, answer, boot,
+  };
+}
+
+// MQTT topic filter match, with + and # wildcards.
+function topicMatches(filter, topic) {
+  const f = filter.split("/");
+  const t = topic.split("/");
+  for (let i = 0; i < f.length; i++) {
+    if (f[i] === "#") return true;
+    if (i >= t.length || (f[i] !== "+" && f[i] !== t[i])) return false;
+  }
+  return f.length === t.length;
 }
 
 // Run fn with Date.now jumped twelve days ahead, as when NTP lands after boot.

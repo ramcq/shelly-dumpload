@@ -964,3 +964,26 @@ test("NTP landing does not end a stage's settling grace", () => {
       "a stage commanded a moment ago was read as stalled, forcing it on");
   });
 });
+
+// ===== Through the broker =====
+
+// Setup and broker messages on subscribed topics: the path a device takes.
+// See tests/harness.js.
+
+test("through the broker: an overload sheds every running stage on the message", () => {
+  const loaded = loadController();
+  loaded.boot();
+  loaded.deliver("N/" + PORTAL + "/" + loaded.mod.config.victron.vebusState,
+    { value: INVERTING });
+  loaded.mod.config.remoteSwitches.switches.forEach((s) => {
+    loaded.deliver(s.deviceId + "/status/switch:" + s.switchId,
+      { id: s.switchId, output: true, voltage: 230, apower: HEATER });
+  });
+  loaded.published.length = 0;
+
+  loaded.deliver("N/" + PORTAL + "/" + loaded.mod.config.victron.inverterOutput,
+    { value: 13500 });
+
+  assert.deepStrictEqual(switchCommands(loaded.published), [false, false, false],
+    "the shed waited for the poll, or a stage's status never reached the script");
+});

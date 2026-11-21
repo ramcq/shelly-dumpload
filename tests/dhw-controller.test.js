@@ -1348,3 +1348,52 @@ test("the entry window still ends, on the clock that cannot jump", () => {
 
   assert.strictEqual(mod.currentWindowKey(), "");
 });
+
+// ===== Through the broker =====
+
+// Setup, broker messages on subscribed topics, the poll timer and the Switch.Set reply:
+// the path a device takes. See tests/harness.js.
+
+function send(loaded, key, value) {
+  loaded.deliver("N/" + PORTAL + "/" + loaded.mod.config.topics[key], { value: value });
+}
+
+test("through the broker: the back-up heater opens a window on the poll", () => {
+  const loaded = loadEnable();
+  loaded.boot();
+  clockAt("08:30");
+  pastStartupGrace(loaded.mod);
+  loaded.deliver(HP_LOCK, { id: 0, output: true });
+  loaded.deliver(BACKUP_HEATER, { id: 0, state: true });
+  send(loaded, "froelingConnected", 1);
+  send(loaded, "bufferTop", 65);
+  send(loaded, "boilerFlow", 68);
+
+  loaded.runTimers();
+  assert.deepStrictEqual(switchCommands(loaded.calls), [true]);
+
+  loaded.answer("Switch.Set");
+  loaded.runTimers();
+  assert.deepStrictEqual(switchCommands(loaded.calls), [true],
+    "the poll after the relay reported closed commanded it again");
+});
+
+// A vanished dbus-froeling leaves empty retained messages; .209 already treats that as
+// no reading. Here the empty message is skipped, so the held temperature still guards.
+test("through the broker: a bridge that vanishes is not a reading", {
+  todo: "dhw-controller skips empty messages before the /Connected handling",
+}, () => {
+  const loaded = loadEnable();
+  loaded.boot();
+  send(loaded, "froelingConnected", 1);
+  send(loaded, "bufferTop", 65);
+  send(loaded, "boilerFlow", 68);
+  assert.strictEqual(loaded.mod.guardTemperature(), 68);
+
+  ["froelingConnected", "bufferTop", "boilerFlow"].forEach((key) => {
+    loaded.deliver("N/" + PORTAL + "/" + loaded.mod.config.topics[key], "");
+  });
+
+  assert.strictEqual(loaded.mod.guardTemperature(), null,
+    "a held temperature from a vanished bridge still guarded the window");
+});

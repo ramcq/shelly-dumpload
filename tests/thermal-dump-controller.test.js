@@ -493,3 +493,50 @@ test("an output this run never started waits out nothing", () => {
   assert.deepStrictEqual(switchCommands(calls), [{ id: 0, on: false }],
     "an output found running was held for five minutes it had never been asked to wait");
 });
+
+// ===== Through the broker =====
+
+// Setup, broker messages on subscribed topics, the poll timer and the Switch.Set reply:
+// the path a device takes. See tests/harness.js.
+
+function send(loaded, key, payload) {
+  loaded.deliver("N/" + PORTAL + "/" + loaded.mod.config.topics[key],
+    typeof payload === "string" ? payload : { value: payload });
+}
+
+// Booted, hot buffer, immersion 4 at cutout, boiler stopped, bridge reading
+function bootedReadyToDump() {
+  const loaded = loadThermal();
+  loaded.boot();
+  send(loaded, "topTankTemp", 80);
+  send(loaded, "bottomTankTemp", 78);
+  send(loaded, "boilerOperating", BOILER_STOPPED);
+  send(loaded, "froelingConnected", 1);
+  loaded.deliver(IMMERSION_4, STALLED);
+  return loaded;
+}
+
+test("through the broker: a stalled immersion starts the thermal dump on the poll", () => {
+  const loaded = bootedReadyToDump();
+  loaded.runTimers();
+  assert.notDeepStrictEqual(turnedOn(loaded.calls), [],
+    "a stalled immersion over a hot buffer started nothing");
+});
+
+// A vanished dbus-froeling leaves empty retained messages; .209 already treats that as
+// no reading. Here the empty message is skipped, so the held readings keep it dumping.
+test("through the broker: a bridge that vanishes suspends the thermal dump", {
+  todo: "thermal-dump-controller skips empty messages before the /Connected handling",
+}, () => {
+  const loaded = bootedReadyToDump();
+  loaded.runTimers();
+  loaded.answer("Switch.Set");
+
+  ["froelingConnected", "topTankTemp", "bottomTankTemp", "boilerOperating"].forEach(
+    (key) => send(loaded, key, ""));
+  loaded.calls.length = 0;
+  loaded.runTimers();
+
+  assert.ok(switchCommands(loaded.calls).some((p) => !p.on),
+    "kept dumping on readings held from a bridge that was gone");
+});
