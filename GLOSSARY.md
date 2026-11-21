@@ -73,6 +73,12 @@ To permit the Fröling to fire. The boiler decides for itself whether it actuall
 based on its own buffer target; releasing it is permission, never a command to burn.
 _Avoid_: Start the boiler, fire the boiler, enable biomass
 
+**Back-up heater**:
+The Grant's output asking for supplementary heat when the heat pump alone cannot meet demand
+below the bivalent point; Grant's name for terminal H1. Here it releases the biomass rather
+than running an immersion.
+_Avoid_: H1, bivalent call, auxiliary heater
+
 **Lock** (the heat pump):
 To open the Grant's volt-free lock contacts so the heat pump takes no demand. Closed
 contacts are the running state, so the heat pump is locked by the *absence* of a signal.
@@ -84,8 +90,8 @@ error is not faulted, and neither is one whose status cannot be read.
 _Avoid_: Broken, down, unavailable, inoperable
 
 **DHW demand**:
-A request for hot water: the time clock calling. It releases the biomass; a shortage DHW
-window does not.
+A request for hot water: the time clock calling. It releases the biomass; a DHW window
+does not.
 _Avoid_: DHW call, hot water request
 
 **DHW enable**:
@@ -94,10 +100,10 @@ demand asks, enable permits, and the cylinder thermostats decide whether anythin
 actually happens.
 _Avoid_: DHW on, hot water enable
 
-**Shortage DHW window**:
-An hour, during shortage only, in which the controller closes the DHW enable in place of
-the time clock. Bounded so DHW cannot run on against space heating. Not DHW demand: it
-permits heat to move and asks for none.
+**DHW window**:
+An hour in which the controller closes the DHW enable in place of the time clock, in
+shortage or while the back-up heater is on. Bounded so DHW cannot run on against space
+heating. Not DHW demand: it permits heat to move and asks for none.
 _Avoid_: Opportunistic enable, DHW schedule, synthetic timer
 
 **Lead relay**:

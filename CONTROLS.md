@@ -123,7 +123,7 @@ followers read the lock rather than computing shortage themselves:
 |---|---|
 | DHW immersions (.88 .90 .91 .100) | Shed, time switch included |
 | Boiler Release (.164) | Releases the boiler after 30 minutes |
-| DHW Enable (.123) | Opens shortage DHW windows |
+| DHW Enable (.123) | Opens DHW windows on the shortage slots |
 
 Manual override: stop .209's script, then set its relay. A running script re-asserts the latch
 within one 30-second poll.
@@ -139,7 +139,8 @@ or unreachable .209 costs the immersions their shortage shed and nothing else.
 
 **A broker drop keeps the lock.** Silence is not .209 saying the battery recovered, and
 forgetting the lock would shed four immersions on a blip. Readings that may have changed
-unseen are cleared instead: a cleared VE.Bus state sheds, a cleared time switch stops asking.
+unseen are cleared instead: a cleared VE.Bus state sheds, a cleared time switch stops asking,
+a cleared back-up heater opens no DHW windows.
 
 ---
 
@@ -150,12 +151,12 @@ unseen are cleared instead: a cleared VE.Bus state sheds, a cleared time switch 
 | Heat Pump Enable (.209) | Closed unless in shortage; closed while the Fröling is faulted |
 | DHW immersions (`soc-relay-controller.js`) | Shed while the lock is open, time switch included; otherwise their SOC bands |
 | Buffer immersions (`surplus-dump-controller.js`) | Surplus tracking across three constant stages and the dimmer |
-| Boiler Release (.164) | H1, **or** DHW demand, **or** the lock open 30 minutes, **or** the exercise slot |
-| DHW Enable (.123) | The time clock, unconditionally; **or** a shortage DHW window |
+| Boiler Release (.164) | The back-up heater, **or** DHW demand, **or** the lock open 30 minutes, **or** the exercise slot |
+| DHW Enable (.123) | The time clock, unconditionally; **or** a DHW window, in shortage or while the back-up heater is on |
 
-**H1 stays independent of shortage.** The biomass and the heat pump are inverses only on the
-shortage term. H1 is the winter bivalent: at −1 °C the biomass supplements a heat pump that is
-still running.
+**The back-up heater stays independent of shortage.** The biomass and the heat pump are
+inverses only on the shortage term. The back-up heater is the winter bivalent: at −1 °C the
+biomass supplements a heat pump that is still running.
 
 **The boiler needs no burn scheduling.** It has its own 70 °C buffer target, so a release with
 nothing to do costs nothing. A burn is roughly an hour: 1500 L from 40 to 70 °C is about
@@ -238,11 +239,13 @@ DHW Enable (.123) closes when **either**:
 - **The time clock is on.** Unconditionally, with nothing read over MQTT, so it works with the
   Cerbo down. Normally the clock is off; it exists to be switched to timed or on and make hot
   water with the biomass.
-- **A shortage DHW window is open.** In shortage the heat pump is locked and the immersions
-  are shed, so the buffer is the only route to hot water.
+- **A DHW window is open.** In shortage the heat pump is locked and the immersions are shed,
+  so the buffer is the only route to hot water. While the back-up heater is on, the house
+  needs more heat than the heat pump gives.
 
-**Windows are one hour in six:** 05:00, 11:00, 17:00 and 23:00, plus one from the first time
-the guard passes in a shortage, so that a shortage starting at 07:30 does not wait until 11:00.
+**Shortage windows are one hour in six:** 05:00, 11:00, 17:00 and 23:00, plus one from the
+first time the guard passes in a shortage, so that a shortage starting at 07:30 does not wait
+until 11:00.
 Fixed times survive a reboot with nothing stored. A partial charge resumes six hours later.
 
 **The entry window waits for the heat.** The boiler is released 30 minutes into shortage and
@@ -265,7 +268,14 @@ not cancel a request made at 05:30.
 **DHW demand releases the biomass; a window does not.** A window exists because the heat is
 already there.
 
-**No DHW from the buffer outside shortage.** The immersions make the same water from the same
+**While the back-up heater is on, every hour is a window.** The towel rails are on the DHW
+circuit, so they are extra emitters while a cylinder reheats from the buffer, and more heat
+into the house lets the biomass come off sooner. The rails flow only while a cylinder stat
+calls, so this is opportunistic. Each hour is guarded afresh rather than carried over, since
+the back-up heater can stay on for days. Shortage slots and the entry window outrank it.
+A broker drop does not withdraw an hour already held, like any other window.
+
+**No DHW from the buffer otherwise.** The immersions make the same water from the same
 surplus more directly.
 
 Nothing arbitrates between DHW and space heating, since the Grant does not know DHW exists.
@@ -285,12 +295,13 @@ services, which share a Modbus client. A value that was never read arrives as
 |---|---|
 | `thermal-dump-controller.js` (.156) | Suppresses the fan coil and pump, since a stale "boiler stopped" could run them during a burn |
 | `heating-relay-controller.js` (.164) | Sees no ignitions, so the exercise slot is not skipped. No other rung reads the Fröling |
-| `dhw-controller.js` (.123) | Runs its windows without the temperature guard |
+| `dhw-controller.js` (.123) | Runs its shortage windows without the temperature guard, and no back-up heater windows |
 | `soc-relay-controller.js` (.209) | Treats the Fröling as not faulted ([why](#a-faulted-fröling-keeps-the-heat-pump-running)) |
 
-**DHW assumes the boiler works.** In shortage .164 has released the boiler, and the buffer is
+**DHW assumes the boiler works, in shortage.** .164 has released the boiler, and the buffer is
 the only route to hot water, so a stale reading must not block it. Being wrong costs the heat
-loop pump and a cool cylinder staying cool.
+loop pump and a cool cylinder staying cool. A back-up heater window does not run blind: the
+immersions can still make the water.
 
 ---
 
@@ -339,7 +350,7 @@ existing controls, what the system did before the Shelly; for a dump load, off.
 | Relay | Configuration | Unscripted behaviour |
 |---|---|---|
 | Heat Pump Enable (.209) | `detached`, `initial_state: "on"`, no `auto_on`/`auto_off` | Heat pump runs. Nothing is wired to its input, so `match_input` would lock it out on every power cycle |
-| Boiler Release (.164) | `follow`, `match_input` | H1 releases the boiler in hardware. The relay is normally-open and cannot be a changeover |
+| Boiler Release (.164) | `follow`, `match_input` | The back-up heater releases the boiler in hardware. The relay is normally-open and cannot be a changeover |
 | DHW Enable (.123) | `follow`, `match_input` | The time clock passes straight through |
 | Buffer immersions (.65, .161) | `detached`, `initial_state: "off"` | Nothing dumps; an input edge cannot override the controller |
 | DHW immersions (.88 .91 .100) | `detached`, `initial_state: "off"` | Nothing heats until a controller says so |

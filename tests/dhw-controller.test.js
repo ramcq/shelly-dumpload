@@ -12,6 +12,7 @@ const DHW = "dhw-controller.js";
 
 const DHW_ENABLE = "shelly1minig3-48f6ee8e8780"; // .123
 const HP_LOCK = "shelly1minig3-d885ac0a3668/status/switch:0"; // .209: the heat pump lock
+const BACKUP_HEATER = "shelly1minig3-d885ac0818d0/status/input:0"; // .164's input
 const PORTAL = "c0847dc9a794";
 
 const SECONDS = 1000;
@@ -48,6 +49,11 @@ function bridge(mod, connected) {
   victron(mod, "froelingConnected", connected ? 1 : 0);
 }
 
+// The Grant's back-up heater output, on .164's input.
+function backupHeater(mod, on) {
+  mod.processMqttMessage(BACKUP_HEATER, JSON.stringify({ id: 0, state: on }));
+}
+
 // The DHW time clock, on the device's own input.
 function timeClock(mod, calling) {
   mod.state.inputIsActive = calling;
@@ -79,6 +85,7 @@ function enterShortageCold(mod, hhmm) {
   bufferTop(mod, 44);
   boilerFlow(mod, 30);
   pastStartupGrace(mod);
+  backupHeater(mod, false);
   lock(mod, false);
   mod.checkSystemState();
 }
@@ -88,6 +95,7 @@ function enterShortageHot(mod, hhmm) {
   clockAt(hhmm);
   bufferTop(mod, 70);
   boilerFlow(mod, 72);
+  backupHeater(mod, false);
   lock(mod, false);
   mod.checkSystemState();
 }
@@ -98,10 +106,11 @@ function noEntryWindow(mod) {
   mod.state.entryWindowUntilUptime = null;
 }
 
-// Shortage, the 05:00 slot, a hot buffer and no entry window.
+// Shortage, the 05:00 slot, a hot buffer, no entry window and the back-up heater off.
 function windowConditions(mod) {
   clockAt("05:20");
   lock(mod, false);
+  backupHeater(mod, false);
   noEntryWindow(mod);
   bufferTop(mod, 65);
   boilerFlow(mod, 68);
@@ -165,7 +174,8 @@ test("it follows the lock rather than deriving shortage", () => {
     "N/" + PORTAL + "/temperature/100/Temperature",
     "N/" + PORTAL + "/temperature/103/Temperature",
     "N/" + PORTAL + "/temperature/100/Connected",
-    HP_LOCK
+    HP_LOCK,
+    BACKUP_HEATER
   ].sort());
   assert.ok(subscribed.length <= 10,
     "subscribed to " + subscribed.length + ": " + subscribed.join(", "));
@@ -230,7 +240,7 @@ test("a window expiring underneath the clock does not cancel it", () => {
   assert.deepStrictEqual(switchCommands(calls), [true], "the clock's request was cancelled");
 });
 
-// ===== Rung 2: the shortage DHW window =====
+// ===== Rung 2: a DHW window, in shortage =====
 
 test("nothing takes DHW from the buffer outside shortage", () => {
   const { mod, calls } = loadEnable();
@@ -830,6 +840,242 @@ test("the bridge state is asked for, being silent between transitions", () => {
   assert.ok(published[0].payload.indexOf("suppress-republish") >= 0, published[0].payload);
 });
 
+// ===== Rung 2: a DHW window, with the back-up heater on =====
+// Every hour is a window while the back-up heater is on, guarded and latched like any other.
+
+// No shortage, the back-up heater on, a hot buffer, at `hhmm`.
+function backupHeaterConditions(mod, hhmm) {
+  clockAt(hhmm);
+  lock(mod, true);
+  backupHeater(mod, true);
+  bufferTop(mod, 65);
+  boilerFlow(mod, 68);
+}
+
+test("with the back-up heater on, every hour is a window, with the buffer hot", () => {
+  ["00:10", "08:30", "09:15", "14:00", "22:59"].forEach((at) => {
+    const { mod, calls } = loadEnable();
+    settle(mod, false);
+    backupHeaterConditions(mod, at);
+    mod.checkSystemState();
+    assert.deepStrictEqual(switchCommands(calls), [true], at + " opened no window");
+  });
+});
+
+test("the back-up heater on a cold buffer opens no window", () => {
+  const { mod, calls } = loadEnable();
+  settle(mod, false);
+  backupHeaterConditions(mod, "08:30");
+  bufferTop(mod, 50);
+  boilerFlow(mod, 45);
+
+  mod.checkSystemState();
+
+  assert.deepStrictEqual(switchCommands(calls), []);
+});
+
+test("the back-up heater off takes nothing from the buffer outside shortage", () => {
+  const { mod, calls } = loadEnable();
+  settle(mod, false);
+  backupHeaterConditions(mod, "08:30");
+  backupHeater(mod, false);
+
+  mod.checkSystemState();
+
+  assert.deepStrictEqual(switchCommands(calls), []);
+});
+
+test("a back-up heater hour holds once guarded, and is guarded again the next hour", () => {
+  const { mod, calls } = loadEnable();
+  settle(mod, false);
+  backupHeaterConditions(mod, "08:20");
+  mod.checkSystemState();
+  settle(mod, true);
+
+  bufferTop(mod, 55);
+  boilerFlow(mod, 45);
+  clockAt("08:50");
+  mod.checkSystemState();
+  assert.deepStrictEqual(switchCommands(calls), [true], "the window was withdrawn mid-hour");
+
+  clockAt("09:00");
+  mod.checkSystemState();
+  assert.deepStrictEqual(switchCommands(calls), [true, false],
+    "the latch carried into the next hour on a cold buffer");
+});
+
+test("a buffer still hot at the hour keeps the enable closed without a gap", () => {
+  const { mod, calls } = loadEnable();
+  settle(mod, false);
+  backupHeaterConditions(mod, "08:20");
+  mod.checkSystemState();
+  settle(mod, true);
+
+  clockAt("09:00");
+  mod.checkSystemState();
+
+  assert.deepStrictEqual(switchCommands(calls), [true]);
+  assert.strictEqual(mod.state.windowLatched, true);
+});
+
+test("the back-up heater going off ends the window", () => {
+  const { mod, calls } = loadEnable();
+  settle(mod, false);
+  backupHeaterConditions(mod, "08:20");
+  mod.checkSystemState();
+  settle(mod, true);
+
+  backupHeater(mod, false);
+  mod.checkSystemState();
+
+  assert.deepStrictEqual(switchCommands(calls), [true, false]);
+});
+
+test("no back-up heater window runs blind", () => {
+  // Outside shortage the immersions can make the water.
+  const { mod, calls } = loadEnable();
+  settle(mod, false);
+  backupHeaterConditions(mod, "08:30");
+  pastStartupGrace(mod);
+  bridge(mod, false);
+
+  mod.checkSystemState();
+
+  assert.deepStrictEqual(switchCommands(calls), []);
+});
+
+test("the back-up heater adds to shortage, and the slots still run blind", () => {
+  const { mod, calls } = loadEnable();
+  settle(mod, false);
+  backupHeaterConditions(mod, "08:30");
+  lock(mod, false);
+  noEntryWindow(mod);
+  mod.checkSystemState();
+  assert.deepStrictEqual(switchCommands(calls), [true],
+    "shortage suppressed the back-up heater");
+
+  const blind = loadEnable();
+  settle(blind.mod, false);
+  backupHeaterConditions(blind.mod, "08:30");
+  lock(blind.mod, false);
+  noEntryWindow(blind.mod);
+  bridge(blind.mod, false);
+  blind.mod.checkSystemState();
+  assert.deepStrictEqual(switchCommands(blind.calls), [],
+    "a back-up heater hour ran blind in shortage");
+
+  clockAt("11:10");
+  blind.mod.checkSystemState();
+  assert.deepStrictEqual(switchCommands(blind.calls), [true],
+    "the back-up heater stopped a blind slot");
+});
+
+test("a shortage slot does not carry its latch into a back-up heater hour", () => {
+  const { mod, calls } = loadEnable();
+  settle(mod, false);
+  windowConditions(mod);
+  backupHeater(mod, true);
+  mod.checkSystemState();
+  settle(mod, true);
+
+  bufferTop(mod, 55);
+  boilerFlow(mod, 45);
+  clockAt("06:00");
+  mod.checkSystemState();
+
+  assert.deepStrictEqual(switchCommands(calls), [true, false]);
+});
+
+test("a device that has never synchronised runs no back-up heater windows", () => {
+  const { mod, calls } = loadEnable();
+  settle(mod, false);
+  backupHeaterConditions(mod, "08:30");
+  clockUnsynchronised();
+
+  mod.checkSystemState();
+
+  assert.deepStrictEqual(switchCommands(calls), []);
+});
+
+test("the back-up heater is asked for, being silent between edges", () => {
+  const { mod, subscribed, published, timers } = loadEnable();
+  mod.handleMqttConnected();
+  assert.ok(subscribed.indexOf(BACKUP_HEATER) >= 0, subscribed.join(", "));
+
+  const initial = timers.filter((t) => t.repeat === false).pop();
+  initial.fn();
+  assert.ok(published.some((p) =>
+    p.topic === "shelly1minig3-d885ac0818d0/command" && p.payload === "status_update"),
+    JSON.stringify(published));
+
+  const keepalive = timers.filter((t) => t.repeat === true).pop();
+  lock(mod, true);
+  published.length = 0;
+  keepalive.fn();
+  assert.ok(published.some((p) => p.topic === "shelly1minig3-d885ac0818d0/command"),
+    "stopped asking before the back-up heater answered");
+
+  backupHeater(mod, false);
+  published.length = 0;
+  keepalive.fn();
+  assert.ok(!published.some((p) => p.topic === "shelly1minig3-d885ac0818d0/command"),
+    "kept asking for an answer it already had");
+});
+
+test("a broker drop forgets the back-up heater", () => {
+  const { mod } = loadEnable();
+  backupHeater(mod, true);
+
+  mod.resetMqttData();
+
+  assert.strictEqual(mod.state.backupHeaterKnown, false);
+  assert.strictEqual(mod.state.backupHeaterOn, false);
+});
+
+test("a drop mid-hour does not withdraw a held back-up heater window", () => {
+  const { mod, calls } = loadEnable();
+  settle(mod, false);
+  backupHeaterConditions(mod, "08:20");
+  mod.checkSystemState();
+  settle(mod, true);
+
+  mod.resetMqttData();
+  pastStartupGrace(mod);
+  clockAt("08:40");
+  mod.checkSystemState();
+  assert.deepStrictEqual(switchCommands(calls), [true], "a blip cycled the zone valves");
+
+  clockAt("09:00");
+  mod.checkSystemState();
+  assert.deepStrictEqual(switchCommands(calls), [true, false],
+    "a forgotten back-up heater opened the next hour");
+});
+
+test("a relay found closed waits for the back-up heater as well", () => {
+  const { mod } = loadEnable();
+  lock(mod, true);
+  bufferTop(mod, 50);
+  boilerFlow(mod, 50);
+  assert.ok(mod.outstandingReadings().indexOf("the back-up heater") >= 0,
+    mod.outstandingReadings());
+
+  backupHeater(mod, false);
+  assert.strictEqual(mod.outstandingReadings(), "");
+});
+
+test("the status line shows the back-up heater and names its window", () => {
+  const { mod } = loadEnable();
+  settle(mod, false);
+  assert.ok(statusText(mod).indexOf("Back-up heater ?") >= 0, statusText(mod));
+
+  backupHeaterConditions(mod, "08:30");
+  mod.checkSystemState();
+
+  const text = statusText(mod);
+  assert.ok(text.indexOf("Back-up heater ON") >= 0, text);
+  assert.ok(text.indexOf("Enabled: DHW window (back-up 08:00)") >= 0, text);
+});
+
 // ===== A clock the device did not invent =====
 
 test("a device that has never synchronised runs no scheduled slots", () => {
@@ -894,6 +1140,7 @@ test("the readings it waits for are the ones that could justify an enable", () =
   lock(mod, true);
   bufferTop(mod, 50);
   boilerFlow(mod, 50);
+  backupHeater(mod, false);
   assert.strictEqual(mod.outstandingReadings(), "");
 });
 
@@ -936,7 +1183,7 @@ test("the status line says which rung closed the enable", () => {
   mod.checkSystemState();
 
   const text = statusText(mod);
-  assert.ok(text.indexOf("Enabled: shortage DHW window (05:00)") >= 0, text);
+  assert.ok(text.indexOf("Enabled: DHW window (05:00)") >= 0, text);
 });
 
 test("the banner states the numbers that decide when heat leaves the buffer", () => {
@@ -1018,15 +1265,17 @@ test("it keeps asking until the lock answers", () => {
   mod.handleMqttConnected();
   const keepalive = timers.filter((t) => t.repeat === true).pop();
 
+  const askedLock = () => published.some((p) =>
+    p.topic === "shelly1minig3-d885ac0a3668/command" && p.payload === "status_update");
+
   published.length = 0;
   keepalive.fn();
-  assert.ok(published.some((p) => p.payload === "status_update"));
+  assert.ok(askedLock());
 
   lock(mod, true);
   published.length = 0;
   keepalive.fn();
-  assert.ok(!published.some((p) => p.payload === "status_update"),
-    "kept asking for an answer it already had");
+  assert.ok(!askedLock(), "kept asking for an answer it already had");
 });
 
 test("keepalives ask for a full republish until both temperatures arrive", () => {

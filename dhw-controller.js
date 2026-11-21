@@ -6,8 +6,8 @@
 //
 // Ladder, first match wins:
 //   1. The time clock, on this relay's own input, unconditionally
-//   2. A shortage DHW window: one hour in six, plus one when the buffer is first hot
-//      enough in a shortage; guarded on buffer temperature
+//   2. A DHW window: in shortage, one hour in six, plus one when the buffer is first hot
+//      enough; while the back-up heater is on, every hour. Guarded on buffer temperature
 //
 // Rules and reasoning in CONTROLS.md#dhw.
 
@@ -33,7 +33,13 @@ let config = {
     commandTopic: "shelly1minig3-d885ac0a3668/command"
   },
 
-  // The shortage DHW window. See CONTROLS.md#dhw.
+  // The Grant's back-up heater output (terminal H1), on .164's input.
+  backupHeater: {
+    inputTopic: "shelly1minig3-d885ac0818d0/status/input:0",
+    commandTopic: "shelly1minig3-d885ac0818d0/command"
+  },
+
+  // The DHW window. See CONTROLS.md#dhw.
   window: {
     slotHours: ["05", "11", "17", "23"], // Local hours, as sys.time writes them
     entryWindowLength: 60 * 60 * 1000,   // ms; from the guard first passing in shortage
@@ -87,6 +93,10 @@ let state = {
   lockIsClosed: false,
   lockKnown: false,
 
+  // The back-up heater. Forgotten on a broker drop.
+  backupHeaterOn: false,
+  backupHeaterKnown: false,
+
   bufferTop: 0,
   bufferTopReceived: false,
   boilerFlow: 0,
@@ -95,7 +105,8 @@ let state = {
   bridgeConnected: true,
   bridgeConnectedReceived: false,
 
-  windowKey: "",             // "05:00" etc., "entry", or "" for none
+  windowKey: "",             // "05:00" etc., "entry", "back-up 08:00" etc., or "" for none
+  windowKind: "",            // "shortage", "backup", or "" for none
   windowBlind: false,        // Latched unguarded, with no buffer reading
   windowLatched: false,      // Guard passed; holds until the window ends
   entryWindowWaiting: false, // Shortage entered; the entry window waits for the guard
@@ -227,24 +238,40 @@ function bufferUnreadable() {
   return !withinGrace(state.listeningSinceUptime);
 }
 
-// The window now in effect, or "". A scheduled slot outranks the entry window.
-function currentWindowKey() {
-  if (!state.lockKnown || state.lockIsClosed) {
-    return "";
-  }
-
+// The window now in effect: { key, kind }, kind "shortage", "backup" or "". A scheduled slot
+// outranks the entry window, and both outrank a back-up heater hour.
+function currentWindow() {
   let hour = localHourText();
 
-  if (hour !== "" && arrayContains(config.window.slotHours, hour)) {
-    return hour + ":00";
+  if (state.lockKnown && !state.lockIsClosed) {
+    if (hour !== "" && arrayContains(config.window.slotHours, hour)) {
+      return { key: hour + ":00", kind: "shortage" };
+    }
+
+    if (state.entryWindowUntilUptime !== null &&
+        state.nowUptime < state.entryWindowUntilUptime) {
+      return { key: "entry", kind: "shortage" };
+    }
   }
 
-  if (state.entryWindowUntilUptime !== null &&
-      state.nowUptime < state.entryWindowUntilUptime) {
-    return "entry";
+  if (hour !== "" && backupHeaterCalling("back-up " + hour + ":00")) {
+    return { key: "back-up " + hour + ":00", kind: "backup" };
   }
 
-  return "";
+  return { key: "", kind: "" };
+}
+
+function currentWindowKey() {
+  return currentWindow().key;
+}
+
+// Forgotten on a broker drop, but a back-up heater hour already held runs to its end.
+function backupHeaterCalling(hourKey) {
+  if (state.backupHeaterKnown) {
+    return state.backupHeaterOn;
+  }
+
+  return state.windowKind === "backup" && state.windowLatched && state.windowKey === hourKey;
 }
 
 // Starts the entry window's hour once the guard passes, or at once if unguarded.
@@ -263,24 +290,31 @@ function openEntryWindowWhenHot() {
 }
 
 function updateWindow() {
-  let key = currentWindowKey();
+  let next = currentWindow();
+  let key = next.key;
 
   if (key === state.windowKey) {
     return;
   }
 
-  if (key === "") {
-    console.log("Shortage DHW window " + state.windowKey + " ended");
-    state.windowKey = "";
+  // The latch carries over between shortage windows that touch; a back-up heater hour is
+  // guarded afresh.
+  if (next.kind !== "shortage" || state.windowKind !== "shortage") {
     state.windowLatched = false;
     state.windowBlind = false;
+  }
+
+  if (key === "") {
+    console.log("DHW window " + state.windowKey + " ended");
+    state.windowKey = "";
+    state.windowKind = "";
     return;
   }
 
-  // The latch carries over: windows that touch are one.
-  console.log("Shortage DHW window " + key + " open" +
+  console.log("DHW window " + key + " open" +
              (state.windowLatched ? " (continuing)" : ""));
   state.windowKey = key;
+  state.windowKind = next.kind;
 }
 
 // Latch the window once the guard passes, at any point in it. Called only from the poll.
@@ -292,16 +326,16 @@ function updateWindowGuard() {
   if (guardSatisfied()) {
     state.windowLatched = true;
     state.windowBlind = false;
-    console.log("Shortage DHW window " + state.windowKey + " guarded at " +
+    console.log("DHW window " + state.windowKey + " guarded at " +
                guardTemperature().toFixed(1) + " degC - the buffer has something to give");
     return;
   }
 
-  // No buffer reading: run unguarded, still bounded by the window. See CONTROLS.md#dhw.
-  if (bufferUnreadable()) {
+  // No buffer reading: a shortage window runs unguarded, still bounded. See CONTROLS.md#dhw.
+  if (bufferUnreadable() && state.windowKind === "shortage") {
     state.windowLatched = true;
     state.windowBlind = true;
-    console.log("Shortage DHW window " + state.windowKey +
+    console.log("DHW window " + state.windowKey +
                " running blind - no buffer reading");
   }
 }
@@ -317,7 +351,7 @@ function enableReason() {
   }
 
   if (windowOpen()) {
-    return "shortage DHW window (" + state.windowKey +
+    return "DHW window (" + state.windowKey +
            (state.windowBlind ? ", blind" : "") + ")";
   }
 
@@ -344,6 +378,9 @@ function updateStatus(event) {
 
   let clockPart = ", Clock " + (state.inputIsActive ? "ON" : "OFF");
 
+  let backupPart = ", Back-up heater " +
+    (!state.backupHeaterKnown ? "?" : (state.backupHeaterOn ? "ON" : "OFF"));
+
   let windowPart = ", Window " + (state.windowKey === ""
     ? (state.entryWindowWaiting ? "entry waiting" : "-")
     : state.windowKey + (state.windowLatched ? " held" : " waiting") +
@@ -355,7 +392,7 @@ function updateStatus(event) {
   let eventPart = event ? ": " + event : "";
 
   let statusMessage = relayPart + lockPart + bufferPart + flowPart + bridgePart +
-                      clockPart + windowPart + enabledPart + eventPart;
+                      clockPart + backupPart + windowPart + enabledPart + eventPart;
 
   logDebug("Status: " + statusMessage);
 
@@ -420,11 +457,13 @@ function finishSetup() {
   console.log("=== DHW Controller Configuration ===");
   console.log("Device: " + state.deviceName);
   console.log("The time clock closes the enable unconditionally, on this relay's input");
-  console.log("Shortage DHW windows: " + slots.join(", ") +
-             ", plus one when the buffer is first hot in a shortage");
+  console.log("DHW windows: in shortage " + slots.join(", ") +
+             ", plus one when the buffer is first hot; every hour while the back-up " +
+             "heater is on");
   console.log("Window guard: buffer top or boiler flow at or above " +
              config.window.minBufferTemp + " degC");
   console.log("Heat Pump Lock Monitoring: " + config.heatPumpLock.statusTopic);
+  console.log("Back-up Heater Monitoring: " + config.backupHeater.inputTopic);
   console.log("Check Interval: " + (config.checkInterval / 1000) + " seconds");
   console.log("===================================");
 
@@ -512,6 +551,24 @@ function processMqttMessage(topic, message) {
       return;
     }
 
+    if (topic === config.backupHeater.inputTopic) {
+      let payload = JSON.parse(message);
+      if (payload.state !== undefined) {
+        let wasActive = state.backupHeaterOn;
+        let wasKnown = state.backupHeaterKnown;
+        state.backupHeaterOn = Boolean(payload.state);
+        state.backupHeaterKnown = true;
+
+        if (!wasKnown || wasActive !== state.backupHeaterOn) {
+          console.log("Back-up heater " +
+                     (state.backupHeaterOn ? "on - the heat pump needs help" : "off"));
+          updateWindow();
+          updateStatus("Back-up heater changed");
+        }
+      }
+      return;
+    }
+
     // Handle Victron Cerbo GX messages
     let topicPrefix = "N/" + config.cerbo.portalId + "/";
     if (topic.indexOf(topicPrefix) !== 0)
@@ -570,6 +627,9 @@ function handleMqttConnected() {
   MQTT.subscribe(config.heatPumpLock.statusTopic, processMqttMessage);
   logDebug("Subscribed to the heat pump lock: " + config.heatPumpLock.statusTopic);
 
+  MQTT.subscribe(config.backupHeater.inputTopic, processMqttMessage);
+  logDebug("Subscribed to the back-up heater: " + config.backupHeater.inputTopic);
+
   Timer.set(config.initialKeepaliveDelay, false, function() {
     sendKeepalive(false);
     requestFollowedStatus(true);
@@ -592,6 +652,11 @@ function requestFollowedStatus(force) {
     MQTT.publish(config.heatPumpLock.commandTopic, "status_update", 1, false);
     logDebug("Asked the heat pump lock to republish: " + config.heatPumpLock.commandTopic);
   }
+
+  if (force || !state.backupHeaterKnown) {
+    MQTT.publish(config.backupHeater.commandTopic, "status_update", 1, false);
+    logDebug("Asked for the back-up heater: " + config.backupHeater.commandTopic);
+  }
 }
 
 function sendKeepalive(suppressRepublish) {
@@ -613,8 +678,11 @@ function sendKeepalive(suppressRepublish) {
   logDebug("Sent keepalive" + (suppressRepublish ? " (suppress-republish)" : ""));
 }
 
-// Clears the buffer readings; keeps the lock.
+// Clears the buffer readings and the back-up heater; keeps the lock.
 function resetMqttData() {
+  state.backupHeaterOn = false;
+  state.backupHeaterKnown = false;
+
   state.bufferTop = 0;
   state.bufferTopReceived = false;
   state.boilerFlow = 0;
@@ -797,6 +865,9 @@ function outstandingReadings() {
 
   if (!state.lockKnown) {
     missing.push("the heat pump lock");
+  }
+  if (!state.backupHeaterKnown) {
+    missing.push("the back-up heater");
   }
   if (!state.bufferTopReceived) {
     missing.push("the buffer top");

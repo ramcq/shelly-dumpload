@@ -6,12 +6,12 @@
 // 70 °C buffer target and decides whether to fire.
 //
 // Ladder, first match wins:
-//   1. H1           - the Grant's back-up heater request, on this relay's input (hardware
-//                     `follow` acts on it without the script)
-//   2. DHW demand   - the DHW time clock, on .123's input
-//   3. Shortage     - the heat pump lock (.209) open for 30 minutes
-//   4. Exercise run - every other Sunday at 11:00, unless an ignition was seen in the last
-//                     14 days
+//   1. Back-up heater - the Grant's back-up heater output, on this relay's input (hardware
+//                       `follow` acts on it without the script)
+//   2. DHW demand     - the DHW time clock, on .123's input
+//   3. Shortage       - the heat pump lock (.209) open for 30 minutes
+//   4. Exercise run   - every other Sunday at 11:00, unless an ignition was seen in the last
+//                       14 days
 //
 // Rules and reasoning in CONTROLS.md#shedding-is-not-the-same-as-making-heat.
 
@@ -37,8 +37,8 @@ let config = {
     commandTopic: "shelly1minig3-d885ac0a3668/command"
   },
 
-  // The DHW time clock, on .123's input. Not its relay, which also closes for a shortage DHW
-  // window, and a window asks for no heat.
+  // The DHW time clock, on .123's input. Not its relay, which also closes for a DHW window,
+  // and a window asks for no heat.
   dhwClock: {
     inputTopic: "shelly1minig3-48f6ee8e8780/status/input:0",
     commandTopic: "shelly1minig3-48f6ee8e8780/command"
@@ -91,7 +91,7 @@ let state = {
   // Relay control state
   relayIsOn: false,          // Current relay state (actual)
   intendedRelayOn: false,    // State last commanded
-  inputIsActive: false,      // H1
+  backupHeaterOn: false,     // The Grant's back-up heater output, on this relay's input
   releasedAtUptime: null,    // When this script last released, for the minimum on time
 
   // The heat pump lock. Kept across a broker drop.
@@ -212,8 +212,8 @@ function exerciseDue() {
 }
 
 function releaseReason() {
-  if (state.inputIsActive) {
-    return "H1";
+  if (state.backupHeaterOn) {
+    return "back-up heater";
   }
 
   if (state.dhwDemand) {
@@ -250,7 +250,7 @@ function updateStatus(event) {
   let dhwPart = ", DHW " + (!state.dhwDemandReceived
     ? "?"
     : (state.dhwDemand ? "ON" : "OFF"));
-  let h1Part = ", H1 " + (state.inputIsActive ? "ON" : "OFF");
+  let backupPart = ", Back-up heater " + (state.backupHeaterOn ? "ON" : "OFF");
 
   let burnPart = state.lastIgnitionUptime === null
     ? ""
@@ -261,7 +261,7 @@ function updateStatus(event) {
 
   let eventPart = event ? ": " + event : "";
 
-  let statusMessage = relayPart + lockPart + boilerPart + dhwPart + h1Part +
+  let statusMessage = relayPart + lockPart + boilerPart + dhwPart + backupPart +
                       burnPart + releasePart + eventPart;
 
   logDebug("Status: " + statusMessage);
@@ -321,7 +321,7 @@ function finishSetup() {
 
   console.log("=== Heating Relay Controller Configuration ===");
   console.log("Device: " + state.deviceName);
-  console.log("Releases the boiler on: H1, DHW demand, shortage, exercise run");
+  console.log("Releases the boiler on: back-up heater, DHW demand, shortage, exercise run");
   console.log("Shortage: heat pump lock open for " +
              (config.release.sustainedAfter / 60000) + " minutes");
   console.log("Minimum on time: " + (config.release.minimumOnTime / 60000) + " minutes");
@@ -365,8 +365,8 @@ function setupEventHandlers() {
         return;
       }
 
-      // Usually `follow` opening the relay on an H1 edge; check whether anything else
-      // still wants it closed.
+      // Usually `follow` opening the relay on a back-up heater edge; check whether anything
+      // else still wants it closed.
       state.relayIsOn = newState;
       state.intendedRelayOn = newState;
       logDebug("Relay state changed externally to: " + newState);
@@ -374,9 +374,9 @@ function setupEventHandlers() {
     }
 
     if (event.name === "input" && event.info.event.indexOf("toggle") === 0) {
-      state.inputIsActive = event.info.state;
-      console.log("H1 back-up heater request " +
-                 (state.inputIsActive ? "active" : "released"));
+      state.backupHeaterOn = event.info.state;
+      console.log("Back-up heater " +
+                 (state.backupHeaterOn ? "active" : "released"));
       checkSystemState();
     }
   });
@@ -654,9 +654,9 @@ function updateDeviceState() {
 
   let inputStatus = Shelly.getComponentStatus("input:0");
   if (inputStatus && inputStatus.state !== undefined) {
-    if (state.inputIsActive !== inputStatus.state) {
-      state.inputIsActive = inputStatus.state;
-      logDebug("H1 synced from local input: " + state.inputIsActive);
+    if (state.backupHeaterOn !== inputStatus.state) {
+      state.backupHeaterOn = inputStatus.state;
+      logDebug("Back-up heater synced from local input: " + state.backupHeaterOn);
     }
   }
 }
@@ -719,7 +719,7 @@ function checkSystemState() {
 
   let reason = releaseReason();
 
-  // Not commanded if already on, so as not to override `follow` for H1
+  // Not commanded if already on, so as not to override `follow` for the back-up heater
   if (reason !== "") {
     if (!state.relayIsOn) {
       turnRelayOn(reason);

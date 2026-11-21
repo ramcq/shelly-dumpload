@@ -92,7 +92,7 @@ test("the script runs only on the device it was written for", () => {
 
 test("no relay is commanded before the role is known", () => {
   const { mod, calls } = load(HEATING);
-  mod.state.inputIsActive = true;
+  mod.state.backupHeaterOn = true;
 
   mod.checkSystemState();
 
@@ -112,21 +112,21 @@ test("subscribes to the lock, .123's input and the boiler input only", () => {
 
 // ===== Rungs 1 and 2 =====
 
-test("H1 releases the boiler", () => {
+test("the back-up heater releases the boiler", () => {
   const { mod, calls } = loadRelease();
   settle(mod, false);
   heardEverything(mod);
 
-  mod.state.inputIsActive = true;
+  mod.state.backupHeaterOn = true;
   mod.checkSystemState();
 
   assert.deepStrictEqual(switchCommands(calls), [true]);
 });
 
-test("an H1 the hardware has already answered is not commanded again", () => {
+test("a back-up heater the hardware has already answered is not commanded again", () => {
   const { mod, calls } = loadRelease();
   settle(mod, true);
-  mod.state.inputIsActive = true;
+  mod.state.backupHeaterOn = true;
 
   mod.checkSystemState();
 

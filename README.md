@@ -229,7 +229,7 @@ command to burn — see [GLOSSARY.md](GLOSSARY.md)
 
 | | Rung | Reads | Releases |
 |---|---|---|---|
-| 1 | H1, the Grant's back-up heater request | its own `input:0` | at once; hardware `follow` has already closed the relay |
+| 1 | The back-up heater, the Grant's output on terminal H1 | its own `input:0` | at once; hardware `follow` has already closed the relay |
 | 2 | DHW demand | .123's `input:0` (the DHW time clock) | at once |
 | 3 | Shortage | .209's switch status | once the lock has been open `release.sustainedAfter` (30 min) |
 | 4 | Exercise run | the clock, `digitalinput/102/State` | every other Sunday at 11:00 local, unless an ignition was seen in the last 14 days |
@@ -255,7 +255,7 @@ exercise run only.
 `config.heatPumpLock`, `config.dhwClock`, `config.device`.
 
 **Virtual components.** `text:200`, the status line: relay, lock (with how long it has been
-open), boiler, DHW clock, H1, time since the last ignition, and the release reason.
+open), boiler, DHW clock, back-up heater, time since the last ignition, and the release reason.
 
 ### dhw-controller.js
 
@@ -268,40 +268,45 @@ DHW demand: .164 reads this device's input, never its relay
 | | Rung | Reads | Guarded by |
 |---|---|---|---|
 | 1 | The DHW time clock | its own `input:0` | nothing |
-| 2 | A shortage DHW window | .209's switch status, and the local clock | buffer top or boiler flow at or above `window.minBufferTemp` (60 °C) |
+| 2 | A DHW window | .209's switch status, the back-up heater on .164's `input:0`, and the local clock | buffer top or boiler flow at or above `window.minBufferTemp` (60 °C) |
 
 The rules are in [CONTROLS.md](CONTROLS.md#dhw).
 
 - **Slots:** `window.slotHours` (05, 11, 17, 23) against the first two characters of
   `sys.time`; none without a synchronised clock. Once per shortage, an entry window of
   `window.entryWindowLength` (1 hour) starts when the guard first passes, or at once if
-  unguarded, slot or not; it needs no clock. The lock closing cancels it.
+  unguarded, slot or not; it needs no clock. The lock closing cancels it. While the back-up
+  heater is on, every hour is a window (`back-up 08:00`), on the same clock; slots and the
+  entry window outrank it.
 - **Guard:** the higher of buffer top (`temperature/100`) and boiler flow (`temperature/103`);
   a reading that has not arrived is left out, not read as cold.
 - **Unguarded:** with `temperature/100/Connected` at 0, or no reading for `startupGrace`
-  (5 min) after the last connect, a window runs without the guard. The status line shows
-  `(blind)`.
+  (5 min) after the last connect, a shortage window runs without the guard. The status line
+  shows `(blind)`. A back-up heater window never runs unguarded.
 - **Latch:** once the guard passes, the enable stays closed to the end of the window, and
-  across two windows that touch. The latch is set in the poll that commands the relay.
-- **Restart:** nothing is stored. A relay found closed is left alone while the lock or a
-  temperature is outstanding, up to `startupGrace`. A restart during shortage waits for a
-  new entry window. Polls every 30 s.
+  across two shortage windows that touch; a back-up heater window is guarded afresh each
+  hour. The latch is set in the poll that commands the relay. A broker drop forgets the
+  back-up heater, but a window already held runs to the end of its hour.
+- **Restart:** nothing is stored. A relay found closed is left alone while the lock, the
+  back-up heater or a temperature is outstanding, up to `startupGrace`. A restart during
+  shortage waits for a new entry window. Polls every 30 s.
 
-**What it reads.** Four subscriptions: .209's `switch:0` status,
-`temperature/100/Temperature`, `temperature/103/Temperature` and `temperature/100/Connected`.
-Its own `input:0` it reads locally.
+**What it reads.** Five subscriptions: .209's `switch:0` status, .164's `input:0` status
+(the back-up heater), `temperature/100/Temperature`, `temperature/103/Temperature` and
+`temperature/100/Connected`. Its own `input:0` it reads locally.
 
 **What it requires.** The device ID in `config.device`; an unrecognised device runs nothing
 and leaves the time clock passing through in hardware. `follow` with
 `initial_state: "match_input"` ([relay configuration](CONTROLS.md#relay-configuration)).
 `status_ntf`, which the script turns on (rebooting) if off; .164 reads this device's
-`input:0`. A synchronised clock, for the scheduled slots.
+`input:0`. `status_ntf` on .164, which its own script turns on. A synchronised clock, for
+the scheduled slots and back-up heater windows.
 
 **Configuration.** `config.window` (slots, entry window length, temperature guard);
-`config.heatPumpLock`; `config.device`.
+`config.heatPumpLock`; `config.backupHeater`; `config.device`.
 
 **Virtual components.** `text:200`, the status line: relay, lock, buffer top, boiler flow,
-time clock, window (`held` / `waiting`, or `entry waiting`) and the enable reason.
+time clock, back-up heater, window (`held` / `waiting`, or `entry waiting`) and the enable reason.
 
 ## Common Patterns
 
@@ -345,7 +350,7 @@ after subscribing and on each 30 s keepalive until answered:
 | `soc-relay-controller.js` | .90 for the time switch (from .88 .91 .100), .209 for the lock (from every immersion); .209 asks nobody |
 | `surplus-dump-controller.js` | each remote device with an unreported stage, once per device |
 | `heating-relay-controller.js` | .209 for the lock, .123 for the DHW time clock |
-| `dhw-controller.js` | .209 for the lock |
+| `dhw-controller.js` | .209 for the lock, .164 for the back-up heater |
 
 What a broker drop does to a followed reading is in
 [CONTROLS.md](CONTROLS.md#who-decides-and-how-the-decision-travels).

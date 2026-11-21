@@ -172,7 +172,7 @@ rads are on Danfoss TRVs.
 
 > The towel rails are plumbed onto the DHW circuit, not the radiator circuit, so the
 > mixed-rads / unmixed-DHW split isn't quite right — they run at cylinder temperature
-> and sit outside the weather-compensated zone.
+> and sit outside the weather-compensated zone. They flow only while a cylinder stat calls.
 
 ### DHW
 
@@ -180,7 +180,8 @@ Normally direct electric immersion off surplus — the DHW immersions, which are
 whenever surplus is available and intentional water heating whenever the time switch says
 so. Indirect DHW from the buffer is the fallback when power is short and the biomass is
 running, on windows the controller opens in place of the time clock. There is no case for
-taking DHW from the buffer while the immersions can do it.
+taking DHW from the buffer while the immersions can do it, except for the towel rails
+([CONTROLS.md](CONTROLS.md#dhw)).
 
 The entire DHW system is powered from the house DB. One time clock feeds three cylinder stats (2 house, 1 annex) via the DHW Enable relay.
 Each stat directly powers its relevant (one in annex, one in house) pump and zone valve; the zone valve end switch powers a relay in the atrium — the Shelly 1 Mini at 192.168.1.171,
