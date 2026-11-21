@@ -78,6 +78,36 @@ a brief passthrough, a fault that clears, an overload start, or a .209 restart a
 shortage until it sees generation. A battery shortage waits too; at 30% the generator's 20%
 autostart is still about an hour away.
 
+### A faulted Fröling keeps the heat pump running
+
+| Fröling | The lock in shortage |
+|---|---|
+| **Faulted**, read live | Stays closed: the heat pump runs, on battery and on the generator |
+| Anything else, or the bridge down | Opens as above |
+
+Faulted is any FAULT or ERROR furnace status, or Ignition Fault; the codes are in
+`config.froeling`. Error Remedy (66) is not faulted: the boiler is retrying, and a release may
+still make heat.
+
+**Why.** The lock hands the heat load from the heat pump to the biomass. A faulted boiler
+cannot take it, so locking leaves the house unheated, and a heat pump on diesel is the lesser
+cost. The cost is longer generator runs, and the DHW immersions following their time switch
+on the generator, since the followers see no shortage.
+
+**Only a fault read live counts.** A code held with the bridge down, a bridge gone from the
+Cerbo, or no code since a broker drop, leaves the lock as usual: an unknown boiler is no
+reason to run the heat pump on diesel. .123 takes the opposite default with the bridge down,
+because being wrong there costs a cool cylinder; here it costs a generator run.
+
+**The followers see no shortage.** .164 does not release a boiler that cannot burn, .123's
+windows stay shut (heat pump heat does not reach the 60 °C guard), and the immersions keep
+their own gates. Why .209 holds its relay rather than each follower reading the Fröling:
+[ADR 0004](docs/adr/0004-a-faulted-froeling-keeps-the-heat-pump-lock-closed.md).
+
+**A fault cleared mid-shortage opens the lock at once.** .164's 30 minutes start then, so the
+house goes about 45 minutes with neither the heat pump nor the boiler. Clearing a fault
+means someone is on site.
+
 ---
 
 ## Who decides, and how the decision travels
@@ -85,8 +115,8 @@ autostart is still about an hour away.
 **.209 decides shortage and acts on it with its own relay,** which is the Grant's heat pump
 lock. Everything else follows that relay over MQTT
 (`shelly1minig3-d885ac0a3668/status/switch:0`): closed means the heat pump runs, open means
-shortage. The 30/90/500 numbers exist only on .209. Why followers read the lock rather than
-computing shortage themselves:
+shortage with a Fröling that is not faulted. The 30/90/500 numbers exist only on .209. Why
+followers read the lock rather than computing shortage themselves:
 [ADR 0001](docs/adr/0001-the-heating-side-follows-the-heat-pump-lock.md).
 
 | Follower | Does while the lock is open |
@@ -117,7 +147,7 @@ unseen are cleared instead: a cleared VE.Bus state sheds, a cleared time switch 
 
 | Actuator | Rule |
 |---|---|
-| Heat Pump Enable (.209) | Closed unless in shortage |
+| Heat Pump Enable (.209) | Closed unless in shortage; closed while the Fröling is faulted |
 | DHW immersions (`soc-relay-controller.js`) | Shed while the lock is open, time switch included; otherwise their SOC bands |
 | Buffer immersions (`surplus-dump-controller.js`) | Surplus tracking across three constant stages and the dimmer |
 | Boiler Release (.164) | H1, **or** DHW demand, **or** the lock open 30 minutes, **or** the exercise slot |
@@ -257,6 +287,7 @@ services, which share a Modbus client. A value that was never read arrives as
 | `thermal-dump-controller.js` (.156) | Suppresses the fan coil and pump, since a stale "boiler stopped" could run them during a burn |
 | `heating-relay-controller.js` (.164) | Sees no ignitions, so the exercise slot is not skipped. No other rung reads the Fröling |
 | `dhw-controller.js` (.123) | Runs its windows without the temperature guard |
+| `soc-relay-controller.js` (.209) | Treats the Fröling as not faulted ([why](#a-faulted-fröling-keeps-the-heat-pump-running)) |
 
 **DHW assumes the boiler works.** In shortage .164 has released the boiler, and the buffer is
 the only route to hot water, so a stale reading must not block it. Being wrong costs the heat

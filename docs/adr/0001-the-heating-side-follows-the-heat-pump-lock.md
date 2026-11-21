@@ -32,3 +32,5 @@ override.
   passes the time clock through in hardware.
 - A lock never heard from sheds nothing.
 - .164 releases the boiler once the lock has been open 30 minutes, whatever opened it.
+- A faulted Fröling holds the lock closed through shortage
+  ([ADR 0004](0004-a-faulted-froeling-keeps-the-heat-pump-lock-closed.md)).

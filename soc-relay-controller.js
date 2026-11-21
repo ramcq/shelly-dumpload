@@ -10,7 +10,7 @@
 //                                  overload, heat pump lock open, local input, lead relay
 //                                  input (time switch), VE.Bus state, SOC + generation
 //   Shortage lead (.209)         - relay open on shortage: SOC band 30-90%, or VE.Bus not
-//                                  inverting
+//                                  inverting; held closed while the Fröling is faulted
 
 // ===== Configuration =====
 let config = {
@@ -49,6 +49,16 @@ let config = {
   shortage: {
     lowSoc: 30,        // % - at or below: shortage
     highSoc: 90        // % - at or above: no shortage
+  },
+
+  // The Fröling, read by the shortage lead only. While it is faulted the lock stays closed.
+  // See CONTROLS.md#a-faulted-fröling-keeps-the-heat-pump-running
+  froeling: {
+    furnaceStatus: "digitalinput/102/FurnaceStatusCode", // Lambdatronic register 34002
+    connected: "digitalinput/102/Connected",             // 0 = the code is held, not live
+    // FAULT and ERROR codes and 18 Ignition Fault; not 66 Error Remedy
+    faultedCodes: [0, 18, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54,
+                   57, 58, 62, 63, 67, 68, 74, 81]
   },
 
   // Inverter overload protection
@@ -117,6 +127,13 @@ let state = {
   vebusReceived: false,      // Whether a VE.Bus state has ever arrived; kept across a broker drop
   vebusStale: false,         // Set by a broker drop until VE.Bus is heard again
   inverterOutput: 0,         // VE.Bus inverter output power (W)
+
+  // The Fröling, on the shortage lead; cleared by a broker drop
+  froeling: {
+    code: null,              // Last furnace status code, or null if none or cleared
+    connected: false,        // Whether that code is live
+    heard: false             // Whether either path has arrived, for the keepalive
+  },
 
   // Lead relay state
   leadInputActive: false,    // State of the lead relay's input (manual time switch)
@@ -251,6 +268,16 @@ function inShortage() {
   return state.shortageLatch !== false;
 }
 
+// The Fröling has reported a fault, live. An unknown or held code is not a fault.
+function froelingFaulted() {
+  return state.froeling.connected && state.froeling.code !== null &&
+         arrayContains(config.froeling.faultedCodes, state.froeling.code);
+}
+
+function describeFroelingFault() {
+  return "Fröling faulted (" + state.froeling.code + ")";
+}
+
 // Which reading is missing when inShortage() returns null
 function unresolvedReason() {
   return state.vebusReceived ? "no SOC reading yet" : "nothing heard from the Cerbo yet";
@@ -314,6 +341,9 @@ function updateStatus(event) {
       shortagePart = ", " + unresolvedReason();
     } else if (shortage) {
       shortagePart = ", SHORTAGE: " + shortageReason();
+    }
+    if (froelingFaulted()) {
+      shortagePart += ", " + describeFroelingFault() + (shortage ? ", heat pump kept running" : "");
     }
   } else if (state.lockKnown) {
     shortagePart = state.lockIsClosed ? ", HP Enabled" : ", HP Locked";
@@ -514,6 +544,14 @@ function setupEventHandlers() {
 
 // ===== MQTT connection and message handling =====
 function processMqttMessage(topic, message) {
+  // The Fröling's paths, before empty and null messages are skipped: those clear it
+  let froelingPrefix = "N/" + config.cerbo.portalId + "/";
+  if (topic === froelingPrefix + config.froeling.furnaceStatus ||
+      topic === froelingPrefix + config.froeling.connected) {
+    processFroelingMessage(topic.substring(froelingPrefix.length), message);
+    return;
+  }
+
   // Skip empty messages
   if (message.length === 0) {
     logDebug("Empty message for topic: " + topic);
@@ -628,6 +666,34 @@ function processMqttMessage(topic, message) {
   }
 }
 
+// A Fröling status message. Empty or null (the bridge gone, or never read) clears the path.
+function processFroelingMessage(relativeTopic, message) {
+  let value = null;
+  try {
+    if (message.length > 0) {
+      let payload = JSON.parse(message);
+      if (payload.value !== undefined && payload.value !== null) {
+        value = parseInt(payload.value);
+      }
+    }
+  } catch (e) {
+    console.log("Error processing Fröling message: " + e.message);
+  }
+
+  let wasFaulted = froelingFaulted();
+  state.froeling.heard = true;
+  if (relativeTopic === config.froeling.furnaceStatus) {
+    state.froeling.code = value;
+  } else {
+    state.froeling.connected = (value === 1);
+  }
+
+  if (wasFaulted !== froelingFaulted()) {
+    console.log(froelingFaulted() ? describeFroelingFault() : "Fröling not faulted");
+    checkSystemState();
+  }
+}
+
 function handleMqttConnected() {
   console.log("Connected to MQTT broker");
   state.mqttConnected = true;
@@ -638,6 +704,12 @@ function handleMqttConnected() {
     let topic = topicPrefix + config.topics[key];
     MQTT.subscribe(topic, processMqttMessage);
     logDebug("Subscribed to: " + topic);
+  }
+
+  if (state.isShortageLead) {
+    MQTT.subscribe(topicPrefix + config.froeling.furnaceStatus, processMqttMessage);
+    MQTT.subscribe(topicPrefix + config.froeling.connected, processMqttMessage);
+    logDebug("Subscribed to the Fröling status");
   }
 
   // Subscribe to lead relay input topic (only if we're NOT the lead relay)
@@ -659,12 +731,13 @@ function handleMqttConnected() {
   });
 
   // Periodic keepalive (every 30 seconds). Victron publishes only on change, so keep asking
-  // for a republish until the VE.Bus state has been seen.
+  // for a republish until the VE.Bus state (and on .209 the Fröling) has been seen.
   if (state.keepaliveTimer) {
     Timer.clear(state.keepaliveTimer);
   }
   state.keepaliveTimer = Timer.set(30000, true, function() {
-    sendKeepalive(state.vebusReceived && !state.vebusStale);
+    sendKeepalive(state.vebusReceived && !state.vebusStale &&
+                  (!state.isShortageLead || state.froeling.heard));
     requestFollowedStatus(false);
   });
 }
@@ -712,6 +785,9 @@ function resetMqttData() {
   state.vebusState = 0;
   state.vebusStale = true;
   state.inverterOutput = 0;
+  state.froeling.code = null;
+  state.froeling.connected = false;
+  state.froeling.heard = false;
   if (!state.isLeadRelay) {
     state.leadInputActive = false;
     state.leadInputReceived = false;
@@ -960,7 +1036,7 @@ function checkSystemState() {
     return;
   }
 
-  // PRIORITY 1: Shortage. On .209, the relay is open on shortage.
+  // PRIORITY 1: Shortage. On .209, the relay is open on shortage unless the Fröling is faulted.
   // See CONTROLS.md#who-decides-and-how-the-decision-travels
   if (state.isShortageLead) {
     let shortage = inShortage();
@@ -970,10 +1046,13 @@ function checkSystemState() {
       return;
     }
 
-    if (shortage && state.relayIsOn) {
+    // Closed while the Fröling is faulted. See CONTROLS.md#a-faulted-fröling-keeps-the-heat-pump-running
+    let lockOpen = shortage && !froelingFaulted();
+
+    if (lockOpen && state.relayIsOn) {
       turnRelayOff("SHORTAGE: " + shortageReason());
-    } else if (!shortage && !state.relayIsOn) {
-      turnRelayOn("Shortage over");
+    } else if (!lockOpen && !state.relayIsOn) {
+      turnRelayOn(shortage ? describeFroelingFault() + ", heat pump kept running" : "Shortage over");
     }
     return;
   }

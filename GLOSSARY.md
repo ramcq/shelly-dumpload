@@ -78,6 +78,11 @@ To open the Grant's volt-free lock contacts so the heat pump takes no demand. Cl
 contacts are the running state, so the heat pump is locked by the *absence* of a signal.
 _Avoid_: Disable, switch off, stop the heat pump
 
+**Faulted** (the Fröling):
+Reporting a fault or error status, so a release cannot make heat. A boiler retrying after an
+error is not faulted, and neither is one whose status cannot be read.
+_Avoid_: Broken, down, unavailable, inoperable
+
 **DHW demand**:
 A request for hot water: the time clock calling. It releases the biomass; a shortage DHW
 window does not.

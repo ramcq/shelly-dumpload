@@ -357,6 +357,167 @@ test("a lost broker counts as not inverting", () => {
     "an unknown VE.Bus state must lock the heat pump, not leave it running");
 });
 
+// ===== A faulted Fröling keeps the heat pump running =====
+
+const FURNACE_FAULT = 0;
+const FURNACE_READY = 19;
+const ERROR_REMEDY = 66;
+const STOKER_FAULT = 54;
+
+// dbus-froeling's furnace status code and its /Connected
+function froeling(mod, code, connected) {
+  mod.processMqttMessage("N/" + PORTAL + "/" + mod.config.froeling.furnaceStatus,
+    JSON.stringify({ value: code }));
+  mod.processMqttMessage("N/" + PORTAL + "/" + mod.config.froeling.connected,
+    JSON.stringify({ value: connected === false ? 0 : 1 }));
+}
+
+test("a faulted Fröling keeps the heat pump running through a battery shortage", () => {
+  const { mod, calls } = loadShortageLead();
+  settle(mod, true);
+  victron(mod, "vebusState", INVERTING);
+  froeling(mod, FURNACE_FAULT);
+  victron(mod, "batterySOC", 29);
+
+  mod.checkSystemState();
+  assert.deepStrictEqual(switchCommands(calls), []);
+});
+
+test("a faulted Fröling keeps the heat pump running on the generator", () => {
+  const { mod, calls } = loadShortageLead();
+  settle(mod, true);
+  victron(mod, "batterySOC", 25);
+  victron(mod, "vebusState", PASSTHRU);
+  froeling(mod, STOKER_FAULT);
+
+  mod.checkSystemState();
+  assert.deepStrictEqual(switchCommands(calls), []);
+});
+
+test("a fault arriving mid-shortage unlocks the heat pump", () => {
+  const { mod, calls } = loadShortageLead();
+  settle(mod, false);
+  victron(mod, "vebusState", INVERTING);
+  victron(mod, "batterySOC", 29);
+  froeling(mod, FURNACE_FAULT);
+
+  assert.deepStrictEqual(switchCommands(calls), [true]);
+});
+
+test("a fault cleared mid-shortage locks the heat pump again", () => {
+  const { mod, calls } = loadShortageLead();
+  settle(mod, true);
+  victron(mod, "vebusState", INVERTING);
+  victron(mod, "batterySOC", 29);
+  froeling(mod, FURNACE_FAULT);
+  mod.checkSystemState();
+
+  froeling(mod, FURNACE_READY);
+  assert.deepStrictEqual(switchCommands(calls), [false]);
+});
+
+test("a boiler retrying after an error is not faulted", () => {
+  const { mod, calls } = loadShortageLead();
+  settle(mod, true);
+  victron(mod, "vebusState", INVERTING);
+  victron(mod, "batterySOC", 29);
+  froeling(mod, ERROR_REMEDY);
+
+  mod.checkSystemState();
+  assert.deepStrictEqual(switchCommands(calls), [false]);
+});
+
+test("a fault code held by a disconnected bridge is not a fault", () => {
+  const { mod, calls } = loadShortageLead();
+  settle(mod, true);
+  victron(mod, "vebusState", INVERTING);
+  victron(mod, "batterySOC", 29);
+  froeling(mod, FURNACE_FAULT, false);
+
+  mod.checkSystemState();
+  assert.deepStrictEqual(switchCommands(calls), [false]);
+});
+
+test("a lost broker forgets the fault", () => {
+  const { mod, calls } = loadShortageLead();
+  settle(mod, true);
+  victron(mod, "vebusState", INVERTING);
+  victron(mod, "batterySOC", 29);
+  froeling(mod, FURNACE_FAULT);
+  mod.resetMqttData();
+
+  mod.checkSystemState();
+  assert.deepStrictEqual(switchCommands(calls), [false],
+    "a fault not heard since the drop must not keep the heat pump on the generator");
+});
+
+test("a bridge that vanishes forgets the fault", () => {
+  for (const message of ["", JSON.stringify({ value: null })]) {
+    const { mod, calls } = loadShortageLead();
+    settle(mod, true);
+    victron(mod, "vebusState", INVERTING);
+    victron(mod, "batterySOC", 29);
+    froeling(mod, FURNACE_FAULT);
+    mod.checkSystemState();
+
+    mod.processMqttMessage("N/" + PORTAL + "/" + mod.config.froeling.furnaceStatus, message);
+    assert.deepStrictEqual(switchCommands(calls), [false],
+      "a fault no longer published must not keep the heat pump on diesel: " +
+      JSON.stringify(message));
+  }
+});
+
+test("the lock follows the fault on the message, not the next poll", () => {
+  const { mod, calls } = loadShortageLead();
+  settle(mod, false);
+  victron(mod, "vebusState", INVERTING);
+  victron(mod, "batterySOC", 29);
+
+  froeling(mod, FURNACE_FAULT);
+  assert.deepStrictEqual(switchCommands(calls), [true]);
+
+  settle(mod, true); // the harness never runs the Switch.Set callback
+  froeling(mod, FURNACE_READY);
+  assert.deepStrictEqual(switchCommands(calls), [true, false]);
+});
+
+test("the status says the fault is keeping the heat pump running", () => {
+  const { mod } = loadShortageLead();
+  victron(mod, "vebusState", INVERTING);
+  victron(mod, "batterySOC", 29);
+  froeling(mod, FURNACE_FAULT);
+
+  const text = statusText(mod);
+  assert.match(text, /SHORTAGE: SOC 29%/);
+  assert.match(text, /Fröling faulted \(0\), heat pump kept running/);
+});
+
+test("only the shortage lead follows the Fröling, and it keeps asking until heard", () => {
+  const immersion = loadImmersion();
+  immersion.mod.handleMqttConnected();
+  assert.ok(immersion.subscribed.every((t) => t.indexOf("digitalinput/102") < 0),
+    "an immersion subscribed to the Fröling");
+
+  const { mod, subscribed, published, timers } = loadShortageLead();
+  mod.handleMqttConnected();
+  assert.ok(subscribed.indexOf("N/" + PORTAL + "/" + mod.config.froeling.furnaceStatus) >= 0);
+  assert.ok(subscribed.indexOf("N/" + PORTAL + "/" + mod.config.froeling.connected) >= 0);
+
+  const keepalive = timers.filter((t) => t.repeat === true).pop();
+  victron(mod, "vebusState", INVERTING);
+  published.length = 0;
+  keepalive.fn();
+  assert.strictEqual(published[0].payload, "",
+    "stopped asking for a republish before the Fröling status had arrived");
+
+  // A bridge down at boot publishes a null code; that is an answer, not silence
+  mod.processMqttMessage("N/" + PORTAL + "/" + mod.config.froeling.connected,
+    JSON.stringify({ value: 0 }));
+  published.length = 0;
+  keepalive.fn();
+  assert.ok(published[0].payload.indexOf("suppress-republish") >= 0, published[0].payload);
+});
+
 // ===== Leaving shortage =====
 
 test("SOC recovering to 90 unlocks the heat pump", () => {

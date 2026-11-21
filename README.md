@@ -63,7 +63,7 @@ answers RPCs as the device would. One suite per script.
 
 **Device:** Shelly Plus 1PM Gen3 (DHW immersions), Shelly 1 Mini Gen3 (Heat Pump Enable)
 **Purpose:** Switch a DHW immersion on its SOC band; on .209, decide shortage and show it on
-the heat pump lock
+the heat pump lock, unless the Fröling is faulted
 
 **What it does.** Two roles, resolved from the device ID at startup: dump load on the DHW
 immersions (.88 .90 .91 .100), and shortage lead on .209, whose relay is the heat pump lock
@@ -73,7 +73,7 @@ wins:
 | | Rung | On a dump load | On .209 |
 |---|---|---|---|
 | 0 | Inverter overload | Off above `inverter.emergencyLimit` (13 kW), on the MQTT message and on every poll | Dropped |
-| 1 | Shortage | Off while the lock is open. A lock never heard from sheds nothing | Relay open in shortage, closed otherwise |
+| 1 | Shortage | Off while the lock is open. A lock never heard from sheds nothing | Relay open in shortage, closed otherwise or while the Fröling is faulted |
 | 2 | Local input | On, after the headroom check | Dropped |
 | 3 | Lead relay input | Follows the time switch on .90, after the headroom check | Dropped |
 | 4 | VE.Bus state | On only in Inverting (9). No reading within `startupGrace` (5 min) does nothing; after that it counts as not inverting | Part of rung 1 |
@@ -83,6 +83,10 @@ wins:
 - **Shortage** (.209 only): `config.shortage` (30% / 90%), VE.Bus state and
   `minGenerationPower`, per [CONTROLS.md](CONTROLS.md#shortage). The latch starts
   unresolved.
+- **Faulted Fröling** (.209 only): a `config.froeling.faultedCodes` furnace status with
+  `/Connected` 1 holds the relay closed through shortage, acting on the message. `/Connected`
+  0, an empty or null message on either path, or a broker drop clears it. See
+  [CONTROLS.md](CONTROLS.md#a-faulted-fröling-keeps-the-heat-pump-running).
 - **Generation gate:** no enable below `minGenerationPower` (500 W) of AC- plus DC-coupled
   generation. On .209 the same figure resolves an unresolved latch.
 - **Headroom check:** inverter output plus `inverter.heaterPower` (2700 W) under
@@ -94,8 +98,9 @@ wins:
 **What it reads.** Five Victron paths — `system/0/Dc/Battery/Soc`,
 `system/0/Ac/PvOnOutput/L1/Power`, `dcsource/279/Dc/0/Power`, `vebus/276/State`,
 `vebus/276/Ac/Out/L1/P` — plus the lead relay's `input:0` and .209's `switch:0` status.
-Subscriptions: seven on .88, .91 and .100; six on .90, which reads its own input locally;
-five on .209.
+.209 also reads `digitalinput/102/FurnaceStatusCode` and `digitalinput/102/Connected`, and
+keeps asking for a republish until either arrives. Subscriptions: seven on .88, .91 and
+.100; six on .90, which reads its own input locally; seven on .209.
 
 **What it requires.** A row in `config.relays` matching the device ID, read with
 `Shelly.getDeviceInfo()` before anything else runs; an unlisted device runs nothing.
@@ -109,7 +114,8 @@ five on .209.
 `number:202` on the device is not read.
 
 **Virtual components.** `text:204`, the status line. On .209 it shows the shortage term
-(`SHORTAGE: SOC 28%`) and `config.shortage` as the band, `[On:90%, Off:30%]`.
+(`SHORTAGE: SOC 28%`) and `config.shortage` as the band, `[On:90%, Off:30%]`, and a faulted
+Fröling (`Fröling faulted (0), heat pump kept running`).
 
 ### surplus-dump-controller.js
 
