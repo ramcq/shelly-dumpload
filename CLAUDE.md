@@ -39,13 +39,23 @@ and their reasons, not as the history of how they were reached.
 ## Running things
 
 Tests: `node --test tests/`. No dependencies and no build step — `tests/harness.js` stubs the
-Shelly globals and exports a controller's internals.
+Shelly globals and exports a controller's internals. A behaviour test runs the device's path:
+`boot()`, `deliver()`, `runTimers()`, `answer()`.
+
+Commits run `.githooks/`: the doc lint on added lines, then the tests on the staged tree.
+
+Several sessions work in this repo at once: make changes in a worktree, not the shared checkout.
 
 `./deploy.py` writes to live plant. Deploy when the user asks, naming the device:
 `./deploy.py --device <ip>`.
 
 `Script.List` on a device is the record of what is running there. The documents keep no second
 copy.
+
+The site: `tools/site-status.py` for live readings, `tools/vrm-history.py` for history. Both
+reach the site LAN over the user's VPN; when nothing answers, ask the user to bring it up.
+
+Review reads `CODING_STANDARDS.md` as well as this file.
 
 ## Agent skills
 
