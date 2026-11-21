@@ -110,10 +110,10 @@ let state = {
   dumpLoads: [],
 
   // Temperature data
-  topTankTemp: 0,
-  bottomTankTemp: 0,
-  boilerOperating: false,
-  boilerReceived: false,     // Whether that was published rather than assumed
+  topTankTemp: null,         // degC, or null with no reading
+  bottomTankTemp: null,
+  boilerOperating: null,     // true, false, or null with no reading
+  boilerReceived: false,     // A boiler message heard, even an empty one
   bridgeConnected: true,     // Whether the Fröling bridge can read the boiler
   bridgeConnectedReceived: false,
 
@@ -221,16 +221,17 @@ function updateStatus(event) {
   let fanPart = " Fan:" + (getOutput(OUTPUT_FAN_COIL).on ? "ON" : "OFF");
   let pumpPart = " Pump:" + (getOutput(OUTPUT_PUMP).on ? "ON" : "OFF");
 
-  let tankUnreadable = bridgeIsDown();
-  let tempDelta = state.topTankTemp - state.bottomTankTemp;
+  let tankUnreadable = bridgeIsDown() || state.topTankTemp === null ||
+                       state.bottomTankTemp === null;
   let tempPart = tankUnreadable
     ? " Tank:?"
     : " Tank:" + state.topTankTemp.toFixed(1) + "/" + state.bottomTankTemp.toFixed(1) + "°C";
-  let deltaPart = tankUnreadable ? "" : " Δ" + tempDelta.toFixed(1);
-  // "?" = not yet heard, which inhibits dumping
+  let deltaPart = tankUnreadable
+    ? "" : " Δ" + (state.topTankTemp - state.bottomTankTemp).toFixed(1);
+  // "?" = no reading, which inhibits dumping
   let boilerPart = " Boiler:" +
-    (tankUnreadable ? "unreadable"
-      : (!state.boilerReceived ? "?" : (state.boilerOperating ? "ON" : "OFF")));
+    (bridgeIsDown() ? "unreadable"
+      : (state.boilerOperating === null ? "?" : (state.boilerOperating ? "ON" : "OFF")));
 
   let dumpState = getDumpLoadState();
   let dumpPart = " Dump:" + dumpState;
@@ -411,12 +412,19 @@ function setupEventHandlers() {
 
 // ===== MQTT connection and message handling =====
 function processMqttMessage(topic, message) {
+  refreshUptime();
+
+  // The Fröling's paths, before empty messages are skipped: those clear it
+  let topicPrefix = "N/" + config.cerbo.portalId + "/";
+  if (topic.indexOf(topicPrefix) === 0) {
+    processFroelingMessage(topic.substring(topicPrefix.length), message);
+    return;
+  }
+
   if (message.length === 0) {
     logDebug("Empty message for topic: " + topic);
     return;
   }
-
-  refreshUptime();
 
   try {
     let payload = JSON.parse(message);
@@ -436,58 +444,58 @@ function processMqttMessage(topic, message) {
         return;
       }
     }
+  } catch (e) {
+    console.log("Error processing MQTT message: " + e.message);
+  }
+}
 
-    // Handle Victron Cerbo GX messages
-    let topicPrefix = "N/" + config.cerbo.portalId + "/";
-    if (topic.indexOf(topicPrefix) !== 0)
-      return;
-
-    let relativeTopic = topic.substring(topicPrefix.length);
-
-    if (!payload.hasOwnProperty("value") || payload.value === null) {
-      logDebug("Ignoring message with null value");
-      return;
-    }
-
-    // Update top tank temperature
-    if (relativeTopic === config.topics.topTankTemp) {
-      state.topTankTemp = parseFloat(payload.value);
-    }
-
-    // Update bottom tank temperature
-    if (relativeTopic === config.topics.bottomTankTemp) {
-      state.bottomTankTemp = parseFloat(payload.value);
-    }
-
-    // Fröling bridge connection, checked through bridgeIsDown()
-    if (relativeTopic === config.topics.froelingConnected) {
-      let wasConnected = state.bridgeConnected;
-      let wasKnown = state.bridgeConnectedReceived;
-      state.bridgeConnected = (parseInt(payload.value) === 1);
-      state.bridgeConnectedReceived = true;
-
-      if (!wasKnown || wasConnected !== state.bridgeConnected) {
-        console.log("Froeling bridge " + (state.bridgeConnected
-          ? "reading the boiler again"
-          : "cannot read the boiler - suspending the thermal dump"));
-      }
-
-    }
-
-    // Update boiler operating status (10=running, 11=stopped)
-    if (relativeTopic === config.topics.boilerOperating) {
-      state.boilerOperating = (payload.value === 10);
-      logDebug("Boiler operating updated: " + state.boilerOperating + " (state=" + payload.value + ")");
-
-      // Dumping is inhibited until the first boiler state arrives
-      if (!state.boilerReceived) {
-        state.boilerReceived = true;
-        console.log("Boiler state received: " +
-                   (state.boilerOperating ? "operating" : "stopped"));
+// A Fröling reading. Empty or null (the bridge gone, or never read) clears it.
+function processFroelingMessage(relativeTopic, message) {
+  let value = null;
+  try {
+    if (message.length > 0) {
+      let payload = JSON.parse(message);
+      if (payload.value !== undefined && payload.value !== null) {
+        value = parseFloat(payload.value);
       }
     }
   } catch (e) {
-    console.log("Error processing MQTT message: " + e.message);
+    console.log("Error processing Fröling message: " + e.message);
+  }
+
+  if (relativeTopic === config.topics.topTankTemp) {
+    state.topTankTemp = value;
+  }
+
+  if (relativeTopic === config.topics.bottomTankTemp) {
+    state.bottomTankTemp = value;
+  }
+
+  // Checked through bridgeIsDown()
+  if (relativeTopic === config.topics.froelingConnected) {
+    let wasConnected = state.bridgeConnected;
+    let wasKnown = state.bridgeConnectedReceived;
+    state.bridgeConnected = (value === 1);
+    state.bridgeConnectedReceived = true;
+
+    if (!wasKnown || wasConnected !== state.bridgeConnected) {
+      console.log("Froeling bridge " + (state.bridgeConnected
+        ? "reading the boiler again"
+        : "cannot read the boiler - suspending the thermal dump"));
+    }
+  }
+
+  // 10 = running, 11 = stopped
+  if (relativeTopic === config.topics.boilerOperating) {
+    let wasOperating = state.boilerOperating;
+    state.boilerOperating = (value === null) ? null : (value === 10);
+    state.boilerReceived = true;
+    logDebug("Boiler operating updated: " + state.boilerOperating + " (state=" + value + ")");
+
+    if (wasOperating !== state.boilerOperating) {
+      console.log("Boiler state: " + (state.boilerOperating === null ? "unknown"
+        : (state.boilerOperating ? "operating" : "stopped")));
+    }
   }
 }
 
@@ -554,9 +562,9 @@ function resetMqttData() {
     state.dumpLoads[i].voltage = 0;
     state.dumpLoads[i].power = 0;
   }
-  state.topTankTemp = 0;
-  state.bottomTankTemp = 0;
-  state.boilerOperating = false;
+  state.topTankTemp = null;
+  state.bottomTankTemp = null;
+  state.boilerOperating = null;
   state.boilerReceived = false;
   state.bridgeConnected = true;
   state.bridgeConnectedReceived = false;
@@ -761,11 +769,11 @@ function checkSystemState() {
     return; // Skip other checks
   }
 
-  // PRIORITY 2: Stop if the boiler is operating, not yet heard, or unreadable
-  if (state.boilerOperating || !state.boilerReceived || bridgeIsDown()) {
+  // PRIORITY 2: Stop unless the boiler is read as stopped
+  if (state.boilerOperating !== false || bridgeIsDown()) {
     let reason = bridgeIsDown()
       ? "Boiler Unreadable"
-      : (state.boilerReceived ? "Boiler Operating" : "Boiler State Unknown");
+      : (state.boilerOperating ? "Boiler Operating" : "Boiler State Unknown");
     if (fanCoil.on) {
       turnOutputOff(OUTPUT_FAN_COIL, reason);
     }
@@ -776,8 +784,10 @@ function checkSystemState() {
   }
 
   // PRIORITY 3: Stop if the tank is not hot, or cannot be read.
-  if (bridgeIsDown() || state.topTankTemp < config.thresholds.minTankTemp) {
-    let reason = bridgeIsDown() ? "Tank Unreadable" : "Tank Below Temperature";
+  let tankUnreadable = bridgeIsDown() || state.topTankTemp === null ||
+                       state.bottomTankTemp === null;
+  if (tankUnreadable || state.topTankTemp < config.thresholds.minTankTemp) {
+    let reason = tankUnreadable ? "Tank Unreadable" : "Tank Below Temperature";
     if (fanCoil.on) {
       turnOutputOff(OUTPUT_FAN_COIL, reason);
     }

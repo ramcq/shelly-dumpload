@@ -97,9 +97,9 @@ let state = {
   backupHeaterOn: false,
   backupHeaterKnown: false,
 
-  bufferTop: 0,
-  bufferTopReceived: false,
-  boilerFlow: 0,
+  bufferTop: null,           // degC, or null with no reading
+  bufferTopReceived: false,  // A message heard, even an empty one
+  boilerFlow: null,
   boilerFlowReceived: false,
 
   bridgeConnected: true,
@@ -208,11 +208,11 @@ function guardTemperature() {
 
   let hottest = null;
 
-  if (state.bufferTopReceived) {
+  if (state.bufferTop !== null) {
     hottest = state.bufferTop;
   }
 
-  if (state.boilerFlowReceived && (hottest === null || state.boilerFlow > hottest)) {
+  if (state.boilerFlow !== null && (hottest === null || state.boilerFlow > hottest)) {
     hottest = state.boilerFlow;
   }
 
@@ -368,10 +368,10 @@ function updateStatus(event) {
 
   // "?" while the bridge is down.
   let blindBridge = bridgeIsDown();
-  let bufferPart = ", Buffer " + ((!state.bufferTopReceived || blindBridge)
+  let bufferPart = ", Buffer " + ((state.bufferTop === null || blindBridge)
     ? "?"
     : state.bufferTop.toFixed(1) + "C");
-  let flowPart = ", Flow " + ((!state.boilerFlowReceived || blindBridge)
+  let flowPart = ", Flow " + ((state.boilerFlow === null || blindBridge)
     ? "?"
     : state.boilerFlow.toFixed(1) + "C");
   let bridgePart = blindBridge ? ", Fröling unreadable" : "";
@@ -516,12 +516,19 @@ function setupEventHandlers() {
 
 // ===== MQTT connection and message handling =====
 function processMqttMessage(topic, message) {
+  refreshUptime();
+
+  // The Fröling's paths, before empty messages are skipped: those clear it
+  let topicPrefix = "N/" + config.cerbo.portalId + "/";
+  if (topic.indexOf(topicPrefix) === 0) {
+    processFroelingMessage(topic.substring(topicPrefix.length), message);
+    return;
+  }
+
   if (message.length === 0) {
     logDebug("Empty message for topic: " + topic);
     return;
   }
-
-  refreshUptime();
 
   try {
     // The heat pump lock; its opening edge starts the entry window.
@@ -568,45 +575,47 @@ function processMqttMessage(topic, message) {
       }
       return;
     }
+  } catch (e) {
+    console.log("Error processing MQTT message: " + e.message);
+  }
+}
 
-    // Handle Victron Cerbo GX messages
-    let topicPrefix = "N/" + config.cerbo.portalId + "/";
-    if (topic.indexOf(topicPrefix) !== 0)
-      return;
-
-    let relativeTopic = topic.substring(topicPrefix.length);
-    let payload = JSON.parse(message);
-
-    if (!payload.hasOwnProperty("value") || payload.value === null) {
-      logDebug("Ignoring message with null value");
-      return;
-    }
-
-    if (relativeTopic === config.topics.bufferTop) {
-      state.bufferTop = parseFloat(payload.value);
-      state.bufferTopReceived = true;
-    }
-
-    if (relativeTopic === config.topics.boilerFlow) {
-      state.boilerFlow = parseFloat(payload.value);
-      state.boilerFlowReceived = true;
-    }
-
-    // Not acted on here: see bridgeIsDown().
-    if (relativeTopic === config.topics.froelingConnected) {
-      let wasConnected = state.bridgeConnected;
-      let wasKnown = state.bridgeConnectedReceived;
-      state.bridgeConnected = (parseInt(payload.value) === 1);
-      state.bridgeConnectedReceived = true;
-
-      if (!wasKnown || wasConnected !== state.bridgeConnected) {
-        console.log("Fröling bridge " + (state.bridgeConnected
-          ? "reading the boiler again"
-          : "cannot read the boiler - the buffer temperatures are held, not live"));
+// A Fröling reading. Empty or null (the bridge gone, or never read) clears it.
+function processFroelingMessage(relativeTopic, message) {
+  let value = null;
+  try {
+    if (message.length > 0) {
+      let payload = JSON.parse(message);
+      if (payload.value !== undefined && payload.value !== null) {
+        value = parseFloat(payload.value);
       }
     }
   } catch (e) {
-    console.log("Error processing MQTT message: " + e.message);
+    console.log("Error processing Fröling message: " + e.message);
+  }
+
+  if (relativeTopic === config.topics.bufferTop) {
+    state.bufferTop = value;
+    state.bufferTopReceived = true;
+  }
+
+  if (relativeTopic === config.topics.boilerFlow) {
+    state.boilerFlow = value;
+    state.boilerFlowReceived = true;
+  }
+
+  // Not acted on here: see bridgeIsDown().
+  if (relativeTopic === config.topics.froelingConnected) {
+    let wasConnected = state.bridgeConnected;
+    let wasKnown = state.bridgeConnectedReceived;
+    state.bridgeConnected = (value === 1);
+    state.bridgeConnectedReceived = true;
+
+    if (!wasKnown || wasConnected !== state.bridgeConnected) {
+      console.log("Fröling bridge " + (state.bridgeConnected
+        ? "reading the boiler again"
+        : "cannot read the boiler - the buffer temperatures are held, not live"));
+    }
   }
 }
 
@@ -683,9 +692,9 @@ function resetMqttData() {
   state.backupHeaterOn = false;
   state.backupHeaterKnown = false;
 
-  state.bufferTop = 0;
+  state.bufferTop = null;
   state.bufferTopReceived = false;
-  state.boilerFlow = 0;
+  state.boilerFlow = null;
   state.boilerFlowReceived = false;
 
   state.bridgeConnected = true;

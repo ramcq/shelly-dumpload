@@ -315,8 +315,15 @@ On a marginal buffer DHW wins.
 When `dbus-froeling` loses its Modbus link it keeps publishing the last value and sets
 `/Connected` to 0. Controllers that rely on a Fröling reading also read `/Connected`, and
 keep asking for it with the keepalive, since it changes rarely. One path covers all four
-services, which share a Modbus client. A value that was never read arrives as
-`{"value": null}`, which every controller already ignores.
+services, which share a Modbus client.
+
+**No message is a reading.** A value the bridge never read arrives as `{"value": null}`; when
+the bridge service itself vanishes, the Cerbo sends a zero-byte message on each of its paths
+([dbus-flashmq](https://github.com/victronenergy/dbus-flashmq), "Disappearing D-Bus
+service"). Every controller treats both alike: the reading is cleared, not held, and a
+`/Connected` that is empty or null is the bridge down. A held value would otherwise go on
+guarding a window or driving the thermal dump with nothing behind it. A boiler state cleared
+this way makes the next reading a first one, so .164 counts no ignition across the gap.
 
 | Controller | With the bridge down |
 |---|---|

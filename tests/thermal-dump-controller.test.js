@@ -5,7 +5,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert");
-const { load, captureLog, withJumpedWallClock } = require("./harness.js");
+const { load, captureLog, advanceClock, withJumpedWallClock } = require("./harness.js");
 
 const THERMAL = "thermal-dump-controller.js";
 const SURPLUS = "surplus-dump-controller.js";
@@ -286,7 +286,7 @@ test("a broker drop makes the boiler state unknown again", () => {
   mod.resetMqttData();
 
   assert.strictEqual(mod.state.boilerReceived, false);
-  assert.strictEqual(mod.state.boilerOperating, false);
+  assert.strictEqual(mod.state.boilerOperating, null);
 });
 
 // ===== The device's own MQTT config =====
@@ -523,14 +523,12 @@ test("through the broker: a stalled immersion starts the thermal dump on the pol
     "a stalled immersion over a hot buffer started nothing");
 });
 
-// A vanished dbus-froeling leaves empty retained messages; .209 already treats that as
-// no reading. Here the empty message is skipped, so the held readings keep it dumping.
-test("through the broker: a bridge that vanishes suspends the thermal dump", {
-  todo: "thermal-dump-controller skips empty messages before the /Connected handling",
-}, () => {
+// A vanished dbus-froeling leaves empty retained messages: no reading, and the bridge down.
+test("through the broker: a bridge that vanishes suspends the thermal dump", () => {
   const loaded = bootedReadyToDump();
   loaded.runTimers();
   loaded.answer("Switch.Set");
+  advanceClock(loaded.mod.config.minRunTime);
 
   ["froelingConnected", "topTankTemp", "bottomTankTemp", "boilerOperating"].forEach(
     (key) => send(loaded, key, ""));
@@ -539,4 +537,13 @@ test("through the broker: a bridge that vanishes suspends the thermal dump", {
 
   assert.ok(switchCommands(loaded.calls).some((p) => !p.on),
     "kept dumping on readings held from a bridge that was gone");
+});
+
+// A path never read arrives as {"value": null}: no boiler state, so nothing starts.
+test("through the broker: a null boiler state is not a stopped boiler", () => {
+  const loaded = bootedReadyToDump();
+  send(loaded, "boilerOperating", null);
+  loaded.runTimers();
+  assert.deepStrictEqual(turnedOn(loaded.calls), [],
+    "a boiler state replaced by null still let the dump start");
 });

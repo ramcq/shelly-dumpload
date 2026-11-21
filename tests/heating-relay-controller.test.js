@@ -443,3 +443,24 @@ test("through the broker: a DHW demand releases the boiler on the poll", () => {
   assert.deepStrictEqual(switchCommands(loaded.calls), [true],
     "the poll after the relay reported closed commanded it again");
 });
+
+// A vanished dbus-froeling leaves an empty retained message: the boiler state is unknown,
+// so the reading that follows is a first reading, not an ignition.
+test("through the broker: a bridge that vanishes sees no ignition", () => {
+  const loaded = loadRelease();
+  loaded.boot();
+  const boilerTopic = "N/" + PORTAL + "/" + loaded.mod.config.topics.boilerOperating;
+  loaded.deliver(HP_LOCK, { id: 0, output: true });
+  loaded.deliver(DHW_CLOCK, { id: 0, state: false });
+  loaded.deliver(boilerTopic, { value: STOPPED });
+
+  loaded.deliver(boilerTopic, "");
+  assert.ok(statusText(loaded.mod).indexOf("Boiler ?") >= 0,
+    "a vanished bridge left its held boiler state on the status line");
+
+  loaded.deliver(boilerTopic, { value: RUNNING });
+  wallClock(SLOT_DAY_S + 10 * 3600 + 300, "11:05");
+  loaded.runTimers();
+  assert.deepStrictEqual(switchCommands(loaded.calls), [true],
+    "a reading after the bridge returned counted as an ignition and skipped the slot");
+});

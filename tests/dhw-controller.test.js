@@ -1378,22 +1378,41 @@ test("through the broker: the back-up heater opens a window on the poll", () => 
     "the poll after the relay reported closed commanded it again");
 });
 
-// A vanished dbus-froeling leaves empty retained messages; .209 already treats that as
-// no reading. Here the empty message is skipped, so the held temperature still guards.
-test("through the broker: a bridge that vanishes is not a reading", {
-  todo: "dhw-controller skips empty messages before the /Connected handling",
-}, () => {
+// A vanished dbus-froeling leaves empty retained messages: no reading, and the bridge down.
+test("through the broker: a bridge that vanishes is not a reading", () => {
   const loaded = loadEnable();
   loaded.boot();
+  clockAt("08:30");
+  pastStartupGrace(loaded.mod);
+  loaded.deliver(HP_LOCK, { id: 0, output: true });
+  loaded.deliver(BACKUP_HEATER, { id: 0, state: true });
   send(loaded, "froelingConnected", 1);
   send(loaded, "bufferTop", 65);
   send(loaded, "boilerFlow", 68);
-  assert.strictEqual(loaded.mod.guardTemperature(), 68);
 
   ["froelingConnected", "bufferTop", "boilerFlow"].forEach((key) => {
     loaded.deliver("N/" + PORTAL + "/" + loaded.mod.config.topics[key], "");
   });
 
-  assert.strictEqual(loaded.mod.guardTemperature(), null,
-    "a held temperature from a vanished bridge still guarded the window");
+  loaded.runTimers();
+  assert.deepStrictEqual(switchCommands(loaded.calls), [],
+    "a held temperature from a vanished bridge guarded a back-up heater window");
+});
+
+// A path never read arrives as {"value": null}: no reading either.
+test("through the broker: a null temperature is not a reading", () => {
+  const loaded = loadEnable();
+  loaded.boot();
+  clockAt("08:30");
+  pastStartupGrace(loaded.mod);
+  loaded.deliver(HP_LOCK, { id: 0, output: true });
+  loaded.deliver(BACKUP_HEATER, { id: 0, state: true });
+  send(loaded, "froelingConnected", 1);
+  send(loaded, "bufferTop", 65);
+  send(loaded, "boilerFlow", 40);
+  send(loaded, "bufferTop", null);
+
+  loaded.runTimers();
+  assert.deepStrictEqual(switchCommands(loaded.calls), [],
+    "a buffer top replaced by null still guarded the window");
 });

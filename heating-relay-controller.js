@@ -104,8 +104,8 @@ let state = {
   dhwDemandReceived: false,
 
   // The boiler input, for observing ignitions
-  boilerOperating: false,
-  boilerReceived: false,
+  boilerOperating: null,     // true, false, or null with no reading
+  boilerReceived: false,     // A boiler message heard, even an empty one
   lastIgnitionUptime: null,
 
   // Timer
@@ -244,7 +244,7 @@ function updateStatus(event) {
     lockPart += "Locked " + describeDuration(state.nowUptime - state.lockOpenSinceUptime);
   }
 
-  let boilerPart = ", Boiler " + (!state.boilerReceived
+  let boilerPart = ", Boiler " + (state.boilerOperating === null
     ? "?"
     : (state.boilerOperating ? "ON" : "OFF"));
   let dhwPart = ", DHW " + (!state.dhwDemandReceived
@@ -384,12 +384,19 @@ function setupEventHandlers() {
 
 // ===== MQTT connection and message handling =====
 function processMqttMessage(topic, message) {
+  refreshUptime();
+
+  // The Fröling's path, before empty messages are skipped: those clear it
+  let topicPrefix = "N/" + config.cerbo.portalId + "/";
+  if (topic.indexOf(topicPrefix) === 0) {
+    processFroelingMessage(topic.substring(topicPrefix.length), message);
+    return;
+  }
+
   if (message.length === 0) {
     logDebug("Empty message for topic: " + topic);
     return;
   }
-
-  refreshUptime();
 
   try {
     if (topic === config.heatPumpLock.statusTopic) {
@@ -430,37 +437,41 @@ function processMqttMessage(topic, message) {
       }
       return;
     }
+  } catch (e) {
+    console.log("Error processing MQTT message: " + e.message);
+  }
+}
 
-    // Handle Victron Cerbo GX messages
-    let topicPrefix = "N/" + config.cerbo.portalId + "/";
-    if (topic.indexOf(topicPrefix) !== 0)
-      return;
+// The boiler input. Empty or null (the bridge gone, or never read) clears it.
+// A stopped-to-running edge is an ignition; the first reading is not.
+function processFroelingMessage(relativeTopic, message) {
+  if (relativeTopic !== config.topics.boilerOperating) {
+    return;
+  }
 
-    let relativeTopic = topic.substring(topicPrefix.length);
-    let payload = JSON.parse(message);
-
-    if (!payload.hasOwnProperty("value") || payload.value === null) {
-      logDebug("Ignoring message with null value");
-      return;
-    }
-
-    // The boiler input. A stopped-to-running edge is an ignition; the first reading is not.
-    if (relativeTopic === config.topics.boilerOperating) {
-      let wasOperating = state.boilerOperating;
-      let wasKnown = state.boilerReceived;
-      state.boilerOperating = (payload.value === 10);
-      state.boilerReceived = true;
-
-      if (!wasKnown || wasOperating !== state.boilerOperating) {
-        console.log("Boiler " + (state.boilerOperating ? "operating" : "stopped"));
-      }
-
-      if (state.boilerOperating && wasKnown && !wasOperating) {
-        state.lastIgnitionUptime = state.nowUptime;
+  let value = null;
+  try {
+    if (message.length > 0) {
+      let payload = JSON.parse(message);
+      if (payload.value !== undefined && payload.value !== null) {
+        value = parseInt(payload.value);
       }
     }
   } catch (e) {
-    console.log("Error processing MQTT message: " + e.message);
+    console.log("Error processing Fröling message: " + e.message);
+  }
+
+  let wasOperating = state.boilerOperating;
+  state.boilerOperating = (value === null) ? null : (value === 10);
+  state.boilerReceived = true;
+
+  if (wasOperating !== state.boilerOperating) {
+    console.log("Boiler " + (state.boilerOperating === null ? "unreadable"
+      : (state.boilerOperating ? "operating" : "stopped")));
+  }
+
+  if (state.boilerOperating === true && wasOperating === false) {
+    state.lastIgnitionUptime = state.nowUptime;
   }
 }
 
@@ -536,7 +547,7 @@ function sendKeepalive(suppressRepublish) {
 function resetMqttData() {
   state.dhwDemand = false;
   state.dhwDemandReceived = false;
-  state.boilerOperating = false;
+  state.boilerOperating = null;
   state.boilerReceived = false;
 
   logDebug("Reset MQTT data due to disconnection");

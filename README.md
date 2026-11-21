@@ -193,17 +193,18 @@ the script asserts, and on each remote device.
 Priority, first match wins:
 
 1. **Frost protection** — both on while the frost thermostat on `input:0` is active
-2. **Boiler** — both off while the boiler is operating, its state is unheard, or the Fröling
+2. **Boiler** — both off while the boiler is operating, its state is unread, or the Fröling
    bridge is down
 3. **Temperature** — both off below `thresholds.minTankTemp` (70 °C) at the buffer top, or
-   while the bridge is down
+   while either temperature is unread or the bridge is down
 4. **Thermal dump** — if any monitored immersion is stalled: pump on; fan coil on while top
    minus bottom is within `thresholds.maxTempDelta` (5 °C)
 
 - **Stall:** output on, at least `thresholds.minVoltage` (200 V), at most
   `thresholds.maxConsumption` (5 W).
 - **Minimum run time:** 5 min before an output this run started is turned off.
-- **Bridge down** is `temperature/100/Connected` at 0. See
+- **Bridge down** is `temperature/100/Connected` at 0, empty or null. An empty or null
+  message on a temperature or the boiler input leaves that reading unread. See
   [CONTROLS.md](CONTROLS.md#when-the-fröling-bridge-falls-over).
 
 **What it reads.** `temperature/100/Temperature` and `temperature/101/Temperature` (buffer top
@@ -238,7 +239,8 @@ command to burn — see [GLOSSARY.md](GLOSSARY.md)
 - A release this script makes lasts at least `release.minimumOnTime` (60 min). A relay found
   closed at startup is left alone until the lock and the DHW clock have been heard, or for
   `startupGrace` (5 min).
-- An ignition is a stopped-to-running edge on the boiler input, held in RAM only.
+- An ignition is a stopped-to-running edge on the boiler input, held in RAM only. An empty
+  or null boiler message leaves the state unread, so the reading after it is not an edge.
 - The exercise day is UTC days since the epoch modulo 14 equal to 3; the hour is local.
 - The lock and its open timer survive a broker drop; the DHW clock and boiler state do not.
 - Polls every 30 s. See [CONTROLS](CONTROLS.md#shedding-is-not-the-same-as-making-heat) and
@@ -280,10 +282,10 @@ The rules are in [CONTROLS.md](CONTROLS.md#dhw).
   heater is on, every hour is a window (`back-up 08:00`), on the same clock; slots and the
   entry window outrank it.
 - **Guard:** the higher of buffer top (`temperature/100`) and boiler flow (`temperature/103`);
-  a reading that has not arrived is left out, not read as cold.
-- **Unguarded:** with `temperature/100/Connected` at 0, or no reading for `startupGrace`
-  (5 min) after the last connect, a shortage window runs without the guard. The status line
-  shows `(blind)`. A back-up heater window never runs unguarded.
+  a reading that has not arrived, or arrived empty or null, is left out, not read as cold.
+- **Unguarded:** with `temperature/100/Connected` at 0, empty or null, or no reading for
+  `startupGrace` (5 min) after the last connect, a shortage window runs without the guard. The
+  status line shows `(blind)`. A back-up heater window never runs unguarded.
 - **Latch:** once the guard passes, the enable stays closed to the end of the window, and
   across two shortage windows that touch; a back-up heater window is guarded afresh each
   hour. The latch is set in the poll that commands the relay. A broker drop forgets the
