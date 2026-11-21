@@ -14,8 +14,9 @@ battery is full. Measured as available headroom, not as an export figure.
 _Avoid_: Export, spill, excess
 
 **Shortage**:
-The state in which consumption should come down: the inverter is not inverting normally
-off-grid, or the battery is low. Latched between 30% and 90% SOC so it does not oscillate.
+The state in which consumption should come down: the inverter is overloaded or not inverting
+normally off-grid, or the battery is low. The battery term is latched between 30% and 90% SOC
+so it does not oscillate.
 Computed on Heat Pump Enable and shown by the heat pump lock, which everything else reads.
 _Avoid_: Low battery, deficit, emergency
 

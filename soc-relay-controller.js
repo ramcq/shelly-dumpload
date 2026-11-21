@@ -9,8 +9,9 @@
 //   Dump load (.88 .90 .91 .100) - DHW immersions on a narrow SOC band. Ladder: inverter
 //                                  overload, heat pump lock open, local input, lead relay
 //                                  input (time switch), VE.Bus state, SOC + generation
-//   Shortage lead (.209)         - relay open on shortage: SOC band 30-90%, or VE.Bus not
-//                                  inverting; held closed while the Fröling is faulted
+//   Shortage lead (.209)         - relay open on inverter overload, then on shortage: SOC
+//                                  band 30-90%, or VE.Bus not inverting; held closed while
+//                                  the Fröling is faulted
 
 // ===== Configuration =====
 let config = {
@@ -64,7 +65,8 @@ let config = {
   // Inverter overload protection
   inverter: {
     emergencyLimit: 13000,  // W - fast-path emergency shutoff for inverter output
-    heaterPower: 2700       // W - this heater's draw, for the headroom check before enabling
+    heaterPower: 2700,      // W - this heater's draw, for the headroom check before enabling
+    heatPumpMaxPower: 7500  // W - the heat pump's highest draw, for .209's headroom check
   },
 
   // Timing settings. No dwell timers: see CONTROLS.md#shortage.
@@ -427,8 +429,10 @@ function finishSetup() {
     console.log("High SOC Threshold: " + state.highSocThreshold + "%");
     console.log("Low SOC Threshold: " + state.lowSocThreshold + "%");
   }
-  if (!state.isShortageLead) {
-    console.log("Emergency Inverter Limit: " + config.inverter.emergencyLimit + "W");
+  console.log("Emergency Inverter Limit: " + config.inverter.emergencyLimit + "W");
+  if (state.isShortageLead) {
+    console.log("Heat Pump Max Power (headroom): " + config.inverter.heatPumpMaxPower + "W");
+  } else {
     console.log("Heater Power (headroom): " + config.inverter.heaterPower + "W");
     console.log("Minimum Generation: " + config.minGenerationPower + "W");
   }
@@ -652,8 +656,7 @@ function processMqttMessage(topic, message) {
       state.inverterOutput = parseFloat(payload.value);
 
       // Fast-path emergency suppression if inverter output exceeds safe limit
-      if (!state.isShortageLead &&
-          state.inverterOutput > config.inverter.emergencyLimit && state.relayIsOn) {
+      if (state.inverterOutput > config.inverter.emergencyLimit && state.relayIsOn) {
         logDebug("EMERGENCY: Inverter output " + state.inverterOutput.toFixed(0) +
                 "W exceeds " + config.inverter.emergencyLimit + "W limit - turning off");
         turnRelayOff("Inverter overload protection");
@@ -1001,14 +1004,11 @@ function canSafelyEnable() {
     return false;
   }
 
-  if (state.isShortageLead) {
-    return true;
-  }
-
+  let draw = state.isShortageLead ? config.inverter.heatPumpMaxPower : config.inverter.heaterPower;
   if (state.inverterOutput > 0 &&
-      state.inverterOutput + config.inverter.heaterPower >= config.inverter.emergencyLimit) {
+      state.inverterOutput + draw >= config.inverter.emergencyLimit) {
     logDebug("Inverter headroom insufficient: " + state.inverterOutput.toFixed(0) + "W + " +
-            config.inverter.heaterPower + "W >= " + config.inverter.emergencyLimit + "W");
+            draw + "W >= " + config.inverter.emergencyLimit + "W");
     updateStatus("Inverter limited");
     return false;
   }
@@ -1027,9 +1027,10 @@ function checkSystemState() {
     return;
   }
 
-  // PRIORITY 0: Emergency inverter overload protection (overrides everything)
-  // Belt-and-braces for the MQTT fast-path check in processMqttMessage
-  if (!state.isShortageLead && state.inverterOutput > config.inverter.emergencyLimit) {
+  // PRIORITY 0: Emergency inverter overload protection (overrides everything, on .209 the
+  // Fröling too). Belt-and-braces for the MQTT fast-path check in processMqttMessage.
+  // See CONTROLS.md#inverter-overload
+  if (state.inverterOutput > config.inverter.emergencyLimit) {
     if (state.relayIsOn) {
       turnRelayOff("Inverter overload: " + state.inverterOutput.toFixed(0) + "W");
     }
@@ -1051,7 +1052,7 @@ function checkSystemState() {
 
     if (lockOpen && state.relayIsOn) {
       turnRelayOff("SHORTAGE: " + shortageReason());
-    } else if (!lockOpen && !state.relayIsOn) {
+    } else if (!lockOpen && !state.relayIsOn && canSafelyEnable()) {
       turnRelayOn(shortage ? describeFroelingFault() + ", heat pump kept running" : "Shortage over");
     }
     return;

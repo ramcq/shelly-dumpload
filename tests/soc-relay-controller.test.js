@@ -565,28 +565,110 @@ test("a negative generation reading does not hold the heat pump locked", () => {
   assert.deepStrictEqual(switchCommands(calls), [true]);
 });
 
-test("inverter overload does not lock the heat pump", () => {
+// ===== Inverter overload locks the heat pump =====
+
+// See CONTROLS.md#inverter-overload
+
+test("inverter overload locks the heat pump on the MQTT message", () => {
   const { mod, calls } = loadShortageLead();
   settle(mod, true);
   victron(mod, "vebusState", INVERTING);
   victron(mod, "batterySOC", 95);
   victron(mod, "inverterOutput", 14000);
 
-  mod.checkSystemState();
-  assert.deepStrictEqual(switchCommands(calls), [],
-    "overload reaches the heat pump through the VE.Bus term once the generator starts");
+  assert.deepStrictEqual(switchCommands(calls), [false],
+    "the heat pump is the largest load the scripts can shed, and the Quattros fault in a minute");
 });
 
-test("a loaded inverter does not block unlocking the heat pump", () => {
+test("the poll locks the heat pump on an overload the fast path did not act on", () => {
   const { mod, calls } = loadShortageLead();
   settle(mod, false);
   victron(mod, "vebusState", INVERTING);
   victron(mod, "batterySOC", 95);
-  victron(mod, "inverterOutput", 11000); // no headroom for an immersion
+  victron(mod, "inverterOutput", 14000); // arrives with the lock open: nothing to shed
+
+  settle(mod, true); // closed since, by a reboot's initial_state
+  mod.checkSystemState();
+  assert.deepStrictEqual(switchCommands(calls), [false]);
+});
+
+test("the lock closes only with room for the heat pump's highest draw", () => {
+  const { mod, calls } = loadShortageLead();
+  settle(mod, false);
+  victron(mod, "vebusState", INVERTING);
+  victron(mod, "batterySOC", 95);
+
+  victron(mod, "inverterOutput", 6000); // 6 kW + 7.5 kW is over 13 kW
+  mod.checkSystemState();
+  assert.deepStrictEqual(switchCommands(calls), [],
+    "closing as soon as the overload passed would put the heat pump back on the load it left");
+
+  victron(mod, "inverterOutput", 5000);
+  mod.checkSystemState();
+  assert.deepStrictEqual(switchCommands(calls), [true]);
+});
+
+test("the headroom check also holds the lock after a VE.Bus fault is reset", () => {
+  const { mod, calls } = loadShortageLead();
+  settle(mod, false);
+  victron(mod, "batterySOC", 95);
+  victron(mod, "vebusState", 2); // Fault: the AC output is dead
+  victron(mod, "inverterOutput", 0);
+  mod.checkSystemState();
+  assert.deepStrictEqual(switchCommands(calls), [], "VE.Bus not inverting is shortage");
+
+  victron(mod, "vebusState", INVERTING); // reset, straight back onto the house load
+  victron(mod, "inverterOutput", 9000);
+  mod.checkSystemState();
+  assert.deepStrictEqual(switchCommands(calls), [],
+    "the recovery from an overload trip must not bring the heat pump back into it");
+});
+
+test("a running heat pump is not locked for want of headroom", () => {
+  const { mod, calls } = loadShortageLead();
+  settle(mod, true);
+  victron(mod, "vebusState", INVERTING);
+  victron(mod, "batterySOC", 95);
+  victron(mod, "inverterOutput", 12000); // the heat pump is already part of this
 
   mod.checkSystemState();
-  assert.deepStrictEqual(switchCommands(calls), [true],
-    "no constant for the heat pump's draw would be real, so no headroom check");
+  assert.deepStrictEqual(switchCommands(calls), [],
+    "the headroom check gates closing the lock; only overload opens it");
+});
+
+test("a faulted Fröling does not keep the heat pump running through overload", () => {
+  const { mod, calls } = loadShortageLead();
+  settle(mod, true);
+  victron(mod, "vebusState", INVERTING);
+  victron(mod, "batterySOC", 20);
+  mod.processMqttMessage("N/" + PORTAL + "/" + mod.config.froeling.connected,
+    JSON.stringify({ value: 1 }));
+  mod.processMqttMessage("N/" + PORTAL + "/" + mod.config.froeling.furnaceStatus,
+    JSON.stringify({ value: 0 }));
+  mod.checkSystemState();
+  assert.deepStrictEqual(switchCommands(calls), [], "precondition: the fault holds the lock closed");
+
+  victron(mod, "inverterOutput", 14000);
+  assert.deepStrictEqual(switchCommands(calls), [false],
+    "a cold house is recoverable; a tripped inverter takes everything with it");
+});
+
+test("overload does not touch the SOC latch", () => {
+  const { mod } = loadShortageLead();
+  settle(mod, true);
+  victron(mod, "vebusState", INVERTING);
+  victron(mod, "batterySOC", 95);
+  victron(mod, "inverterOutput", 14000);
+
+  assert.strictEqual(mod.state.shortageLatch, false,
+    "overload lasts as long as the house load does, not until the battery reaches 90%");
+});
+
+test("the shortage lead's banner names its own headroom figure", () => {
+  const { mod } = loadShortageLead();
+  const banner = bannerText(mod);
+  assert.match(banner, /Heat Pump Max Power \(headroom\): 7500W/);
+  assert.doesNotMatch(banner, /Heater Power/);
 });
 
 // ===== The time switch reaches the immersions, not the heat pump =====

@@ -41,8 +41,7 @@ the system runs normally off-grid. Anything else (a generator on either AC input
 passthrough, external control) means consumption should come down. It is the gate the dump
 loads already used, and it needs no generator condition codes. In the logs, two failed
 generator starts held the start relay closed for over an hour with no AC input; VE.Bus stayed
-Inverting, correctly. Inverter overload also reaches the heat pump this way: sustained
-overload starts the generator, which takes VE.Bus out of Inverting.
+Inverting, correctly.
 
 VE.Bus sits outside the latch, so a generator run that ends mid-band returns the system to
 whatever the latch said, rather than holding the heat pump locked until 90%.
@@ -65,6 +64,32 @@ pump for a second or two. Five minutes covers a Cerbo cold boot after a site out
 drop. Like every interval a script times, it is measured on uptime, not the wall clock:
 [ADR 0003](docs/adr/0003-elapsed-time-is-measured-against-uptime.md).
 
+### Inverter overload
+
+| Inverter output | .209 |
+|---|---|
+| Above **13 kW** | Opens the lock on the message, whatever the latch or the Fröling says |
+| Plus **7.5 kW** at or above 13 kW | Does not close the lock |
+
+**Overload opens the lock.** An overload trips the Quattros within about a minute, and the
+generator's overload start cannot prevent it ([POWER.md](POWER.md#inverter-capacity)). The
+heat pump, up to 7.5 kW, is the largest load the scripts can shed, so .209 sheds it at the
+same 13 kW as the DHW immersions, which also follow the lock.
+
+**Every close has room for the heat pump.** .209 closes the lock only when output plus 7.5 kW
+is under 13 kW, as an immersion enables only with room for its 2.7 kW. That covers the end of
+an overload, a VE.Bus reset after a trip, a generator stopping and SOC reaching 90%: each
+would otherwise put the heat pump straight back onto a loaded inverter. 7.5 kW is its highest
+measured draw, so the check errs on holding off. A running heat pump is never shed by it.
+
+**Above the Fröling, outside the latch.** A faulted Fröling costs heat; a tripped inverter
+costs everything, the Fröling's supply included. An overload lasts as long as the house load,
+so it does not set the latch. The decision:
+[ADR 0005](docs/adr/0005-inverter-overload-opens-the-heat-pump-lock.md).
+
+**To the followers it is shortage.** Each opening sheds the DHW immersions and starts .123's
+entry window, and a hold past 30 minutes releases the biomass.
+
 ### Shedding is not the same as making heat
 
 | Action | Condition |
@@ -82,7 +107,7 @@ autostart is still about an hour away.
 
 | Fröling | The lock in shortage |
 |---|---|
-| **Faulted**, read live | Stays closed: the heat pump runs, on battery and on the generator |
+| **Faulted**, read live | Stays closed: the heat pump runs, on battery and on the generator, unless the inverter is overloaded |
 | Anything else, or the bridge down | Opens as above |
 
 Faulted is any FAULT or ERROR furnace status, or Ignition Fault; the codes are in
@@ -148,7 +173,7 @@ a cleared back-up heater opens no DHW windows.
 
 | Actuator | Rule |
 |---|---|
-| Heat Pump Enable (.209) | Closed unless in shortage; closed while the Fröling is faulted |
+| Heat Pump Enable (.209) | Open on inverter overload; otherwise closed unless in shortage, closed while the Fröling is faulted; closes only with 7.5 kW of headroom |
 | DHW immersions (`soc-relay-controller.js`) | Shed while the lock is open, time switch included; otherwise their SOC bands |
 | Buffer immersions (`surplus-dump-controller.js`) | Surplus tracking across three constant stages and the dimmer |
 | Boiler Release (.164) | The back-up heater, **or** DHW demand, **or** the lock open 30 minutes, **or** the exercise slot |
@@ -206,8 +231,9 @@ generator. The values live on the EVCS.
 **Overload risk, still open.** The surplus controller limits its own loads' inverter
 contribution, and each DHW immersion has a generation gate and a headroom check, but nothing
 arbitrates between them. If several dump loads are on and generation drops away (a hydro
-trip), load can exceed inverter capacity until the loads shed on SOC. The heat pump is not
-gated on surplus but is up to 5 kW of the house load the calculation starts from.
+trip), load can exceed inverter capacity until the loads shed on SOC or on overload. The heat
+pump is not gated on surplus but is up to 7.5 kW of the house load the calculation starts
+from. Household loads that no script controls can still exceed the inverter on their own.
 
 **The immersions come back one tank at a time.** SOC crossing four thresholds a point apart
 staggers the immersions, but above 96% all four are satisfied at once. The lock closing, or
@@ -335,10 +361,6 @@ its own surplus criteria.
 **No threshold is exposed on any device.** Every relay's numbers live in one table in the
 file. A slider drifts: component `202` is shared with the old `smart-load-controller.js`,
 stops at 50, and had already disagreed with the documents about .90 and .91.
-
-**No heat pump headroom check.** Its draw modulates between about 0.5 and 5 kW, so any
-reserved constant would be wrong, and its meter (`acload/60`) shows only what it draws while
-running. Overload reaches it through VE.Bus.
 
 ---
 

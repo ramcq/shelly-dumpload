@@ -72,8 +72,8 @@ wins:
 
 | | Rung | On a dump load | On .209 |
 |---|---|---|---|
-| 0 | Inverter overload | Off above `inverter.emergencyLimit` (13 kW), on the MQTT message and on every poll | Dropped |
-| 1 | Shortage | Off while the lock is open. A lock never heard from sheds nothing | Relay open in shortage, closed otherwise or while the Fröling is faulted |
+| 0 | Inverter overload | Off above `inverter.emergencyLimit` (13 kW), on the MQTT message and on every poll | The same, even with the Fröling faulted |
+| 1 | Shortage | Off while the lock is open. A lock never heard from sheds nothing | Relay open in shortage, closed otherwise (after the headroom check) or while the Fröling is faulted |
 | 2 | Local input | On, after the headroom check | Dropped |
 | 3 | Lead relay input | Follows the time switch on .90, after the headroom check | Dropped |
 | 4 | VE.Bus state | On only in Inverting (9). No reading within `startupGrace` (5 min) does nothing; after that it counts as not inverting | Part of rung 1 |
@@ -89,8 +89,9 @@ wins:
   [CONTROLS.md](CONTROLS.md#a-faulted-fröling-keeps-the-heat-pump-running).
 - **Generation gate:** no enable below `minGenerationPower` (500 W) of AC- plus DC-coupled
   generation. On .209 the same figure resolves an unresolved latch.
-- **Headroom check:** inverter output plus `inverter.heaterPower` (2700 W) under
-  `inverter.emergencyLimit`. No dwell timers. Polls every 30 s.
+- **Headroom check:** inverter output plus `inverter.heaterPower` (2700 W), on .209
+  `inverter.heatPumpMaxPower` (7500 W), under `inverter.emergencyLimit`, before every enable;
+  on .209, before every close. No dwell timers. Polls every 30 s.
 - **Stagger:** when the lock closes or the time switch turns on, a relay waits its
   `pollOffset` (0, 10 or 20 s by tank) before enabling. Shedding never waits. See
   [CONTROLS.md](CONTROLS.md#dump-loads-together).

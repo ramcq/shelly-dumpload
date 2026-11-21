@@ -27,3 +27,5 @@ the generator is the lesser cost.
 - .209 holds two more subscriptions (seven).
 - Clearing the fault mid-shortage opens the lock at once, and .164's 30 minutes start from
   there.
+- Inverter overload overrides it: above 13 kW the lock opens even with the Fröling faulted
+  ([ADR 0005](0005-inverter-overload-opens-the-heat-pump-lock.md)).

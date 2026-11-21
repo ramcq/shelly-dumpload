@@ -59,10 +59,18 @@ output capacity.
 Inverter Contribution = AC Consumption − AC-Coupled Generation
 ```
 
-Exceeding the inverter's limit causes overload warnings and can trip the system. The
-controllers hold a 12 kW contribution limit with a 13 kW emergency threshold, leaving
-headroom for unexpected household loads. See [CONTROLS.md](CONTROLS.md) for how that budget
-is allocated and where the overload risk still sits.
+### Inverter capacity
+
+Each Quattro 48/10000 carries 8 kW continuous at 25 °C and 6.5 kW at 40 °C, 20 kW peak: about
+16 kW for the pair. Above the nominal power the overload LED flashes and VE.Bus raises an
+overload warning; the inverter then switches off, about a minute later, with the LED lit. The
+manual's remedy is to reduce the load; it describes no automatic restart. The switch-off drops
+the AC output, and the AC hydro and every Shelly with it. A faulted Quattro does not take its
+AC input, so the generator's overload start (below) cannot reconnect the loads.
+
+The controllers hold a 12 kW contribution limit with a 13 kW overload limit, leaving headroom
+for household loads no script controls. See [CONTROLS.md](CONTROLS.md#inverter-overload) for
+what sheds at the limit and where the overload risk still sits.
 
 **Generator and AC hydro interact badly.** A diesel start can knock the AC-coupled hydro
 offline on frequency or voltage mismatch. Always verify the hydro restarted after a
