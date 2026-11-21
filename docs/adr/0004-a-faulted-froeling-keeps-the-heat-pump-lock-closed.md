@@ -16,7 +16,7 @@ the generator is the lesser cost.
   a special case on every follower, and the relay would no longer say whether the heat pump
   runs ([ADR 0001](0001-the-heating-side-follows-the-heat-pump-lock.md)).
 - **A manual override** (stop .209's script, set its relay). It works, but needs someone to
-  notice the fault, act before 30%, and remember to undo it; a reboot restarts the script.
+  notice the fault, act before shortage, and remember to undo it; a reboot restarts the script.
 - **Treating an unreadable boiler as faulted.** It would run the heat pump on diesel whenever
   the bridge drops.
 

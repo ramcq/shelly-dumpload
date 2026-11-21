@@ -80,7 +80,7 @@ wins:
 | 5 | SOC band | On at `high` with the generation gate and headroom check; off at `low` | No band |
 
 - **VE.Bus state** also covers the AC inputs: a generator on either takes VE.Bus out of 9.
-- **Shortage** (.209 only): `config.shortage` (30% / 90%), VE.Bus state and
+- **Shortage** (.209 only): `config.shortage` (40% / 90%), VE.Bus state and
   `minGenerationPower`, per [CONTROLS.md](CONTROLS.md#shortage). The latch starts
   unresolved.
 - **Faulted Fröling** (.209 only): a `config.froeling.faultedCodes` furnace status with
@@ -115,7 +115,7 @@ keeps asking for a republish until either arrives. Subscriptions: seven on .88, 
 `number:202` on the device is not read.
 
 **Virtual components.** `text:204`, the status line. On .209 it shows the shortage term
-(`SHORTAGE: SOC 28%`) and `config.shortage` as the band, `[On:90%, Off:30%]`, and a faulted
+(`SHORTAGE: SOC 38%`) and `config.shortage` as the band, `[On:90%, Off:40%]`, and a faulted
 Fröling (`Fröling faulted (0), heat pump kept running`).
 
 ### surplus-dump-controller.js

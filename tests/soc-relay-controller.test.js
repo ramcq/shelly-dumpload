@@ -117,7 +117,7 @@ test("the shortage lead has no SOC band of its own", () => {
   const { mod } = loadShortageLead();
   assert.strictEqual(mod.state.highSocThreshold, 0,
     "its relay is the shortage terms, not a dump load band");
-  assert.strictEqual(mod.config.shortage.lowSoc, 30);
+  assert.strictEqual(mod.config.shortage.lowSoc, 40);
   assert.strictEqual(mod.config.shortage.highSoc, 90);
 });
 
@@ -163,32 +163,32 @@ test("a threshold component left behind on a device is not read", () => {
 
 // See CONTROLS.md#shortage
 
-test("at or below 30 the system is short whatever is generating", () => {
+test("at or below 40 the system is short whatever is generating", () => {
   const { mod } = loadShortageLead();
   victron(mod, "vebusState", INVERTING);
   victron(mod, "acGeneration", 8000);
-  victron(mod, "batterySOC", 30);
+  victron(mod, "batterySOC", 40);
 
   assert.strictEqual(mod.inShortage(), true,
-    "ten points above the generator autostart, generation is no longer the question");
+    "twenty points above the generator autostart, generation is no longer the question");
 });
 
-test("recovering past 30 does not release the lock", () => {
+test("recovering past 40 does not release the lock", () => {
   const { mod, calls } = loadShortageLead();
   settle(mod, true);
   victron(mod, "vebusState", INVERTING);
   victron(mod, "acGeneration", 1500); // generating, but less than the heat pump draws
-  victron(mod, "batterySOC", 31);
+  victron(mod, "batterySOC", 41);
   mod.checkSystemState();
 
-  victron(mod, "batterySOC", 30);
+  victron(mod, "batterySOC", 40);
   mod.checkSystemState();
-  assert.deepStrictEqual(switchCommands(calls), [false], "30% did not lock the heat pump");
+  assert.deepStrictEqual(switchCommands(calls), [false], "40% did not lock the heat pump");
   settle(mod, false); // the relay opened; the harness never runs the callback that says so
 
-  victron(mod, "batterySOC", 31);
+  victron(mod, "batterySOC", 41);
   mod.checkSystemState();
-  victron(mod, "batterySOC", 35);
+  victron(mod, "batterySOC", 45);
   mod.checkSystemState();
 
   assert.deepStrictEqual(switchCommands(calls), [false],
@@ -248,7 +248,7 @@ test("generation does not release a lock that was resolved by the thresholds", (
   mod.checkSystemState();
 
   assert.strictEqual(mod.inShortage(), true,
-    "generation only settles a latch that was never resolved, not one 30% set");
+    "generation only settles a latch that was never resolved, not one 40% set");
 });
 
 test("a generator run that clears mid-band returns to the latch, not to 90", () => {
@@ -299,7 +299,7 @@ test("between the two, generation settles a controller that has just started", (
   victron(mod, "acGeneration", 0);
   assert.strictEqual(mod.inShortage(), false,
     "generation settles the question once; after that only the thresholds move it, so " +
-    "losing the hydro at 50% runs the battery down to 30 rather than shedding on the spot");
+    "losing the hydro at 50% runs the battery down to 40 rather than shedding on the spot");
 });
 
 test("an idle turbine reporting its own draw is not generation", () => {
@@ -325,11 +325,11 @@ test("an immersion does not work shortage out for itself", () => {
 
 // ===== Entering shortage =====
 
-test("SOC below 30 locks the heat pump immediately", () => {
+test("SOC below 40 locks the heat pump immediately", () => {
   const { mod, calls } = loadShortageLead();
   settle(mod, true);
   victron(mod, "vebusState", INVERTING);
-  victron(mod, "batterySOC", 29);
+  victron(mod, "batterySOC", 39);
 
   mod.checkSystemState();
   assert.deepStrictEqual(switchCommands(calls), [false]);
@@ -1095,7 +1095,7 @@ test("a relay says its own name and which way its contact is", () => {
 test("the band on the shortage lead is the shortage terms", () => {
   const { mod } = loadShortageLead();
 
-  assert.ok(statusText(mod).indexOf("[On:90%, Off:30%]") >= 0,
+  assert.ok(statusText(mod).indexOf("[On:90%, Off:40%]") >= 0,
     "the shortage band is the one thing .209's band could be: " + statusText(mod));
 });
 
@@ -1132,7 +1132,7 @@ test("the shortage lead's banner offers no dump load band", () => {
 
   assert.ok(banner.indexOf("SOC Threshold") < 0,
     "the banner offered a band .209 does not have: " + banner);
-  assert.ok(banner.indexOf("Shortage band: 30% to 90%") >= 0, banner);
+  assert.ok(banner.indexOf("Shortage band: 40% to 90%") >= 0, banner);
 });
 
 test("an immersion's banner still states its band", () => {

@@ -14,7 +14,7 @@ readings:
 | Term | |
 |---|---|
 | VE.Bus not Inverting (9), or unknown | Shortage, whatever the latch says |
-| SOC at or below **30%** | Latch on |
+| SOC at or below **40%** | Latch on |
 | SOC at or above **90%** | Latch off |
 | Between the two | The latch holds |
 | Latch never resolved since the script started | Shortage, until generation exceeds **500 W** |
@@ -25,13 +25,14 @@ forecasts. SOC is the integral of generation minus consumption, so it already ca
 energy balance.
 
 **Why a latch.** The loads shortage sheds are the loads that move SOC. Without a latch the
-system would shed at 30%, recover to 31% on the load it dropped, un-shed, and be back at 30%
+system would shed at 40%, recover to 41% on the load it dropped, un-shed, and be back at 40%
 a quarter of an hour later: at 1.5 kW of hydro against a 3 kW heat pump, a 40-minute cycle
 all day. Hence the wide band.
 
-**Why 30%.** Ten points above the generator's 20% autostart, about an hour at a realistic
-deficit. That is enough time for the heat pump lock (instant) and the biomass (10–15 minutes
-to make heat).
+**Why 40%.** Ten points above the 30% low-SOC warning and twenty above the generator's 20%
+autostart, about two hours at a realistic deficit. Shedding there leaves the battery room for
+household loads no script controls, and time for the biomass (10–15 minutes to make heat)
+before either is reached.
 
 **Why 90%.** The generator stops charging at 80%, so above 90% the battery cannot have got
 there on diesel.
@@ -100,8 +101,8 @@ entry window, and a hold past 30 minutes releases the biomass.
 Shedding is instant and reversible; lighting a boiler is not. Thirty minutes clears the
 fortnightly generator test run (20 minutes minimum, 22.6 in practice) and other transients:
 a brief passthrough, a fault that clears, an overload start, or a .209 restart assuming
-shortage until it sees generation. A battery shortage waits too; at 30% the generator's 20%
-autostart is still about an hour away.
+shortage until it sees generation. A battery shortage waits too; at 40% the generator's 20%
+autostart is still about two hours away.
 
 ### A faulted Fröling keeps the heat pump running
 

@@ -48,7 +48,7 @@ let config = {
 
   // Shortage band, used by the shortage lead only. See CONTROLS.md#shortage.
   shortage: {
-    lowSoc: 30,        // % - at or below: shortage
+    lowSoc: 40,        // % - at or below: shortage
     highSoc: 90        // % - at or above: no shortage
   },
 
