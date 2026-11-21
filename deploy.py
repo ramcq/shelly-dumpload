@@ -9,6 +9,7 @@ Handles chunked uploads for scripts > 1024 bytes
 
 import sys
 import json
+import time
 import requests
 import argparse
 from pathlib import Path
@@ -151,6 +152,45 @@ def start_script(device_ip: str, script_id: int):
     result = rpc_call(device_ip, "Script.Start", {"id": script_id})
     return result
 
+def reachable(device_ip: str) -> bool:
+    """True if the device answers Shelly.GetDeviceInfo within 3 s."""
+    try:
+        requests.get(f"http://{device_ip}/rpc/Shelly.GetDeviceInfo", timeout=3).raise_for_status()
+        return True
+    except requests.exceptions.RequestException:
+        return False
+
+def preflight(deployments: list[dict]) -> bool:
+    """Check every target answers before writing to any of them."""
+    ips = sorted({d['ip'] for d in deployments})
+    down = [ip for ip in ips if not reachable(ip)]
+    if not down:
+        return True
+    if len(down) == len(ips):
+        print(f"{Color.RED}No device answers ({', '.join(down)}). The site LAN is reached over "
+              f"the VPN: is it up?{Color.NC}")
+    else:
+        print(f"{Color.RED}Not answering: {', '.join(down)}. Nothing deployed.{Color.NC}")
+    return False
+
+def wait_until_running(device_ip: str, script_id: int, seconds: int = 20) -> bool:
+    """Poll Script.GetStatus until the script runs; report its errors either way."""
+    status = {}
+    for _ in range(seconds):
+        try:
+            status = rpc_call(device_ip, "Script.GetStatus", {"id": script_id})
+        except Exception:
+            status = {}
+        if status.get('running') or status.get('errors'):
+            break
+        time.sleep(1)
+    errors = status.get('errors') or []
+    if status.get('running') and not errors:
+        print(f"{Color.GREEN}  ✓ Running, {status.get('mem_used', '?')} bytes used{Color.NC}")
+        return True
+    print(f"{Color.RED}  ✗ Not running: {status.get('error_msg') or errors or status}{Color.NC}")
+    return False
+
 def deploy_script(deployment: dict) -> bool:
     """Deploy a single script to a device."""
     device_ip = deployment['ip']
@@ -190,7 +230,7 @@ def deploy_script(deployment: dict) -> bool:
         start_script(device_ip, script_id)
 
         print(f"{Color.GREEN}  ✓ Successfully deployed and started{Color.NC}")
-        return True
+        return wait_until_running(device_ip, script_id)
 
     except Exception as e:
         print(f"{Color.RED}  ✗ Deployment failed: {e}{Color.NC}")
@@ -241,6 +281,9 @@ Example deploy.conf:
         if not deployments:
             print(f"{Color.RED}No deployments found for device {args.device}{Color.NC}")
             sys.exit(1)
+
+    if not preflight(deployments):
+        sys.exit(2)
 
     # Deploy to all devices
     print(f"{Color.GREEN}=== Shelly Script Deployment ==={Color.NC}\n")

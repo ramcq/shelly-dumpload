@@ -24,7 +24,8 @@ const ORDINARY = ["tank", "down", "primary", "disable", "export", "excess", "def
   "broken", "unavailable", "master", "sink", "switch off", "emergency"];
 
 // Words that tell how a rule was reached rather than state it; "would no longer" is not
-const HISTORY = /(?<!\b(?:would|could|will|can) )\b(now|previously|used to|no longer|anymore|any more|was changed|recently)\b/i;
+const HISTORY = new RegExp("(?<!\\b(?:would|could|will|can) )" +
+  "\\b(now|previously|used to|no longer|anymore|any more|was changed|recently)\\b", "i");
 
 function avoidTerms() {
   const terms = [];
