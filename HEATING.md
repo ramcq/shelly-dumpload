@@ -268,12 +268,9 @@ three cylinder stats downstream decide whether heat actually moves.
 
 - The heat pump runs on the house supply like any other load. It is not surplus-gated, and
   the only reason to lock it is a shortage of power — see [CONTROLS.md](CONTROLS.md).
-- When it runs, its ΔT-modulated pump **mixes the buffer**, degrading the stratification that
-  `thermal-dump-controller.js` depends on to recover the buffer immersions from thermal
-  cutout. Worth watching when both run together.
-- The heat loop pump runs continuously at low flow temperatures and also mixes the buffer.
-  Options discussed: a ΔT pump on the heat loop, or removing the plate heat exchanger and
-  adding a strainer on the radiator return.
+- The heat pump modulates its pump on ΔT, so it mixes the buffer. The Fröling modulates to
+  its flow temperature. The heat loop runs at a fixed flow rate, continuously at low flow
+  temperatures.
 - Heat pump consumption is metered by a Shelly Pro 3EM and reaches the Cerbo as `acload/60`,
   so it is visible in VRM and to any script — see [POWER.md](POWER.md).
 

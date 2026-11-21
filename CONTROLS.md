@@ -266,8 +266,7 @@ not cancel a request made at 05:30.
 already there.
 
 **No DHW from the buffer outside shortage.** The immersions make the same water from the same
-surplus more directly, and running the heat loop pump mixes the buffer, which
-`thermal-dump-controller.js` needs stratified.
+surplus more directly.
 
 Nothing arbitrates between DHW and space heating, since the Grant does not know DHW exists.
 On a marginal buffer DHW wins.
