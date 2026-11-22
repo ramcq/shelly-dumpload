@@ -7,7 +7,8 @@
 // Ladder, first match wins:
 //   1. The time clock, on this relay's own input, unconditionally
 //   2. A DHW window: in shortage, one hour in six, plus one when the buffer is first hot
-//      enough; while the back-up heater is on, every hour. Guarded on buffer temperature
+//      enough; while the back-up heater is on, every hour. Guarded on buffer temperature,
+//      or on boiler temperature while the Fröling is heating
 //
 // Rules and reasoning in CONTROLS.md#dhw.
 
@@ -43,13 +44,15 @@ let config = {
   window: {
     slotHours: ["05", "11", "17", "23"], // Local hours, as sys.time writes them
     entryWindowLength: 60 * 60 * 1000,   // ms; from the guard first passing in shortage
-    minBufferTemp: 60                    // degC; the higher of buffer top and boiler flow
+    minBufferTemp: 60,                   // degC; buffer top, or boiler flow while heating
+    heatingStatus: 3                     // Fröling status "Heating": its pump feeds the loop
   },
 
   // Topics to monitor (will be prefixed with N/<portalId>/)
   topics: {
     bufferTop: "temperature/100/Temperature",  // Buffer top, from dbus-froeling
     boilerFlow: "temperature/103/Temperature", // Fröling register 30001, Kesseltemperatur
+    furnaceStatus: "digitalinput/102/FurnaceStatusCode", // Lambdatronic register 34002
 
     // dbus-froeling holds its last value and sets /Connected to 0 when Modbus drops.
     froelingConnected: "temperature/100/Connected"
@@ -101,6 +104,8 @@ let state = {
   bufferTopReceived: false,  // A message heard, even an empty one
   boilerFlow: null,
   boilerFlowReceived: false,
+  furnaceStatus: null,       // Fröling status code, or null with no reading
+  furnaceStatusReceived: false,
 
   bridgeConnected: true,
   bridgeConnectedReceived: false,
@@ -200,7 +205,12 @@ function bridgeIsDown() {
   return state.bridgeConnectedReceived && !state.bridgeConnected;
 }
 
-// The higher of buffer top and boiler flow, or null if neither is readable.
+// The boiler's water reaches the loop only while the Fröling is heating. See CONTROLS.md#dhw.
+function boilerFeedingLoop() {
+  return state.boilerFlow !== null && state.furnaceStatus === config.window.heatingStatus;
+}
+
+// The higher of buffer top and, while heating, boiler flow; null if neither counts.
 function guardTemperature() {
   if (bridgeIsDown()) {
     return null;
@@ -212,7 +222,7 @@ function guardTemperature() {
     hottest = state.bufferTop;
   }
 
-  if (state.boilerFlow !== null && (hottest === null || state.boilerFlow > hottest)) {
+  if (boilerFeedingLoop() && (hottest === null || state.boilerFlow > hottest)) {
     hottest = state.boilerFlow;
   }
 
@@ -231,7 +241,7 @@ function bufferUnreadable() {
     return true;
   }
 
-  if (guardTemperature() !== null) {
+  if (state.bufferTop !== null || state.boilerFlow !== null) {
     return false;
   }
 
@@ -373,7 +383,7 @@ function updateStatus(event) {
     : state.bufferTop.toFixed(1) + "C");
   let flowPart = ", Flow " + ((state.boilerFlow === null || blindBridge)
     ? "?"
-    : state.boilerFlow.toFixed(1) + "C");
+    : state.boilerFlow.toFixed(1) + "C" + (boilerFeedingLoop() ? " heating" : ""));
   let bridgePart = blindBridge ? ", Fröling unreadable" : "";
 
   let clockPart = ", Clock " + (state.inputIsActive ? "ON" : "OFF");
@@ -460,8 +470,8 @@ function finishSetup() {
   console.log("DHW windows: in shortage " + slots.join(", ") +
              ", plus one when the buffer is first hot; every hour while the back-up " +
              "heater is on");
-  console.log("Window guard: buffer top or boiler flow at or above " +
-             config.window.minBufferTemp + " degC");
+  console.log("Window guard: buffer top, or boiler flow while the Fröling is heating, " +
+             "at or above " + config.window.minBufferTemp + " degC");
   console.log("Heat Pump Lock Monitoring: " + config.heatPumpLock.statusTopic);
   console.log("Back-up Heater Monitoring: " + config.backupHeater.inputTopic);
   console.log("Check Interval: " + (config.checkInterval / 1000) + " seconds");
@@ -604,6 +614,11 @@ function processFroelingMessage(relativeTopic, message) {
     state.boilerFlowReceived = true;
   }
 
+  if (relativeTopic === config.topics.furnaceStatus) {
+    state.furnaceStatus = value;
+    state.furnaceStatusReceived = true;
+  }
+
   // Not acted on here: see bridgeIsDown().
   if (relativeTopic === config.topics.froelingConnected) {
     let wasConnected = state.bridgeConnected;
@@ -650,7 +665,7 @@ function handleMqttConnected() {
   }
   state.keepaliveTimer = Timer.set(30000, true, function() {
     sendKeepalive(state.bufferTopReceived && state.boilerFlowReceived &&
-                  state.bridgeConnectedReceived);
+                  state.furnaceStatusReceived && state.bridgeConnectedReceived);
     requestFollowedStatus(false);
   });
 }
@@ -696,6 +711,8 @@ function resetMqttData() {
   state.bufferTopReceived = false;
   state.boilerFlow = null;
   state.boilerFlowReceived = false;
+  state.furnaceStatus = null;
+  state.furnaceStatusReceived = false;
 
   state.bridgeConnected = true;
   state.bridgeConnectedReceived = false;
@@ -883,6 +900,9 @@ function outstandingReadings() {
   }
   if (!state.boilerFlowReceived) {
     missing.push("the boiler flow");
+  }
+  if (!state.furnaceStatusReceived) {
+    missing.push("the Fröling status");
   }
 
   return missing.join(", ");

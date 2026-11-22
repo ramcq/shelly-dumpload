@@ -44,6 +44,15 @@ function boilerFlow(mod, degrees) {
   victron(mod, "boilerFlow", degrees);
 }
 
+// The Fröling's status code (register 34002).
+const HEATING = 3;
+const SHUTDOWN_WAIT = 10;
+const READY = 19;
+
+function furnace(mod, code) {
+  victron(mod, "furnaceStatus", code);
+}
+
 // dbus-froeling's /Connected.
 function bridge(mod, connected) {
   victron(mod, "froelingConnected", connected ? 1 : 0);
@@ -84,6 +93,7 @@ function enterShortageCold(mod, hhmm) {
   clockAt(hhmm);
   bufferTop(mod, 44);
   boilerFlow(mod, 30);
+  furnace(mod, HEATING);
   pastStartupGrace(mod);
   backupHeater(mod, false);
   lock(mod, false);
@@ -95,6 +105,7 @@ function enterShortageHot(mod, hhmm) {
   clockAt(hhmm);
   bufferTop(mod, 70);
   boilerFlow(mod, 72);
+  furnace(mod, HEATING);
   backupHeater(mod, false);
   lock(mod, false);
   mod.checkSystemState();
@@ -114,6 +125,7 @@ function windowConditions(mod) {
   noEntryWindow(mod);
   bufferTop(mod, 65);
   boilerFlow(mod, 68);
+  furnace(mod, HEATING);
 }
 
 // The relay as found, not as commanded by this run.
@@ -173,6 +185,7 @@ test("it follows the lock rather than deriving shortage", () => {
   assert.deepStrictEqual(subscribed.sort(), [
     "N/" + PORTAL + "/temperature/100/Temperature",
     "N/" + PORTAL + "/temperature/103/Temperature",
+    "N/" + PORTAL + "/digitalinput/102/FurnaceStatusCode",
     "N/" + PORTAL + "/temperature/100/Connected",
     HP_LOCK,
     BACKUP_HEATER
@@ -323,6 +336,51 @@ test("boiler flow opens a window the buffer top has not caught up with", () => {
   assert.deepStrictEqual(switchCommands(calls), [true]);
 });
 
+// The status code says whether the boiler's pump is feeding the loop. See CONTROLS.md#dhw.
+test("a hot boiler that has stopped heating opens no window", () => {
+  for (const code of [SHUTDOWN_WAIT, READY]) {
+    const { mod, calls } = loadEnable();
+    settle(mod, false);
+    windowConditions(mod);
+    bufferTop(mod, 47);
+    boilerFlow(mod, 72);
+    furnace(mod, code);
+
+    mod.checkSystemState();
+
+    assert.deepStrictEqual(switchCommands(calls), [], "status " + code + " opened a window");
+  }
+});
+
+test("a boiler whose status has never arrived does not guard the window", () => {
+  const { mod, calls } = loadEnable();
+  settle(mod, false);
+  clockAt("05:20");
+  lock(mod, false);
+  backupHeater(mod, false);
+  noEntryWindow(mod);
+  bufferTop(mod, 47);
+  boilerFlow(mod, 72);
+
+  mod.checkSystemState();
+
+  assert.deepStrictEqual(switchCommands(calls), []);
+  assert.ok(mod.outstandingReadings().indexOf("the Fröling status") >= 0);
+});
+
+test("a boiler reading that does not count is still a reading, so nothing runs blind", () => {
+  const { mod, calls } = loadEnable();
+  enterShortageCold(mod, "07:30");
+  victron(mod, "bufferTop", null);
+  boilerFlow(mod, 72);
+  furnace(mod, READY);
+
+  mod.checkSystemState();
+
+  assert.strictEqual(mod.state.windowBlind, false);
+  assert.deepStrictEqual(switchCommands(calls), []);
+});
+
 test("buffer top opens a window on a boiler that stopped hours ago", () => {
   const { mod, calls } = loadEnable();
   settle(mod, false);
@@ -355,6 +413,7 @@ test("a window is a slot, not a start time", () => {
   lock(mod, false);
   bufferTop(mod, 40);
   boilerFlow(mod, 35);
+  furnace(mod, HEATING);
   mod.checkSystemState();
   assert.deepStrictEqual(switchCommands(calls), [], "a cold buffer opened a window");
 
@@ -829,6 +888,7 @@ test("the bridge state is asked for, being silent between transitions", () => {
   const keepalive = timers.filter((t) => t.repeat === true).pop();
   bufferTop(mod, 70);
   boilerFlow(mod, 70);
+  furnace(mod, HEATING);
   published.length = 0;
   keepalive.fn();
   assert.strictEqual(published[0].payload, "",
@@ -850,6 +910,7 @@ function backupHeaterConditions(mod, hhmm) {
   backupHeater(mod, true);
   bufferTop(mod, 65);
   boilerFlow(mod, 68);
+  furnace(mod, HEATING);
 }
 
 test("with the back-up heater on, every hour is a window, with the buffer hot", () => {
@@ -902,6 +963,21 @@ test("a back-up heater hour holds once guarded, and is guarded again the next ho
   mod.checkSystemState();
   assert.deepStrictEqual(switchCommands(calls), [true, false],
     "the latch carried into the next hour on a cold buffer");
+});
+
+test("a back-up heater hour waits while the boiler sits hot and idle", () => {
+  const { mod, calls } = loadEnable();
+  settle(mod, false);
+  backupHeaterConditions(mod, "04:10");
+  bufferTop(mod, 50);
+  boilerFlow(mod, 67.5);
+  furnace(mod, READY);
+  mod.checkSystemState();
+  assert.deepStrictEqual(switchCommands(calls), [], "an idle boiler guarded the hour");
+
+  furnace(mod, HEATING);
+  mod.checkSystemState();
+  assert.deepStrictEqual(switchCommands(calls), [true]);
 });
 
 test("a buffer still hot at the hour keeps the enable closed without a gap", () => {
@@ -1056,6 +1132,7 @@ test("a relay found closed waits for the back-up heater as well", () => {
   lock(mod, true);
   bufferTop(mod, 50);
   boilerFlow(mod, 50);
+  furnace(mod, READY);
   assert.ok(mod.outstandingReadings().indexOf("the back-up heater") >= 0,
     mod.outstandingReadings());
 
@@ -1074,6 +1151,16 @@ test("the status line shows the back-up heater and names its window", () => {
   const text = statusText(mod);
   assert.ok(text.indexOf("Back-up heater ON") >= 0, text);
   assert.ok(text.indexOf("Enabled: DHW window (back-up 08:00)") >= 0, text);
+});
+
+test("the status line says when boiler flow counts toward the guard", () => {
+  const { mod } = loadEnable();
+  boilerFlow(mod, 72);
+  furnace(mod, READY);
+  assert.ok(statusText(mod).indexOf("Flow 72.0C,") >= 0, statusText(mod));
+
+  furnace(mod, HEATING);
+  assert.ok(statusText(mod).indexOf("Flow 72.0C heating") >= 0, statusText(mod));
 });
 
 // ===== A clock the device did not invent =====
@@ -1136,10 +1223,12 @@ test("the readings it waits for are the ones that could justify an enable", () =
   assert.ok(mod.outstandingReadings().indexOf("the heat pump lock") >= 0);
   assert.ok(mod.outstandingReadings().indexOf("the buffer top") >= 0);
   assert.ok(mod.outstandingReadings().indexOf("the boiler flow") >= 0);
+  assert.ok(mod.outstandingReadings().indexOf("the Fröling status") >= 0);
 
   lock(mod, true);
   bufferTop(mod, 50);
   boilerFlow(mod, 50);
+  furnace(mod, READY);
   backupHeater(mod, false);
   assert.strictEqual(mod.outstandingReadings(), "");
 });
@@ -1278,7 +1367,7 @@ test("it keeps asking until the lock answers", () => {
   assert.ok(!askedLock(), "kept asking for an answer it already had");
 });
 
-test("keepalives ask for a full republish until both temperatures arrive", () => {
+test("keepalives ask for a full republish until every Fröling reading arrives", () => {
   const { mod, published, timers } = loadEnable();
   mod.handleMqttConnected();
   const keepalive = timers.filter((t) => t.repeat === true).pop();
@@ -1289,6 +1378,7 @@ test("keepalives ask for a full republish until both temperatures arrive", () =>
 
   bufferTop(mod, 50);
   boilerFlow(mod, 50);
+  furnace(mod, READY);
   bridge(mod, true);
   published.length = 0;
   keepalive.fn();
@@ -1300,6 +1390,7 @@ test("a broker drop forgets the temperatures and keeps the lock", () => {
   lock(mod, false);
   bufferTop(mod, 70);
   boilerFlow(mod, 72);
+  furnace(mod, HEATING);
 
   mod.resetMqttData();
 
@@ -1307,6 +1398,8 @@ test("a broker drop forgets the temperatures and keeps the lock", () => {
   assert.strictEqual(mod.state.lockIsClosed, false);
   assert.strictEqual(mod.state.bufferTopReceived, false);
   assert.strictEqual(mod.state.boilerFlowReceived, false);
+  assert.strictEqual(mod.state.furnaceStatus, null);
+  assert.strictEqual(mod.state.furnaceStatusReceived, false);
 });
 
 test("a drop mid-window does not withdraw the window it was already holding", () => {

@@ -280,13 +280,17 @@ takes about another hour to bring the house loop to 60 °C, so an hour counted f
 opening would pass on a cold buffer. The hour runs from the guard passing instead, inside a
 slot or not, which keeps the one-hour bound without guessing how long the boiler takes.
 
-**Buffer temperature guards a window.** A window on a cold buffer would strip heat back out
-of the cylinders, so it needs **buffer top or boiler flow ≥ 60 °C**. Buffer top measures
-stored heat but lags ignition by 10–15 minutes; boiler flow (Fröling register `30001`,
-`temperature/103`) rises first but cools when the boiler stops. The guard is checked
-throughout the hour and, once passed, holds the enable closed to the end of the window, so a
-burn ending mid-window does not cycle the zone valves. A window running into the next one
-carries over.
+**Buffer temperature guards a window.** A window on a cold buffer would strip heat back out of
+the cylinders, so it needs **buffer top ≥ 60 °C, or boiler flow ≥ 60 °C while the Fröling is
+heating**. Buffer top measures stored heat but lags ignition by 10–15 minutes. The boiler flow
+joins the heat loop directly, so while the boiler's pump runs the house can take all of its
+heat. Boiler flow (Fröling register `30001`, `temperature/103`) is the boiler's own
+temperature, which stays high for hours after a burn with the pump stopped, while the loop
+draws on the buffer. It counts only in status 3, Heating (register `34002`). The shutdown and
+ready states leave the guard to buffer top and give up a few minutes of pump run-on. The guard
+is checked throughout the hour and, once passed, holds the enable closed to the end of the
+window, so a burn ending mid-window does not cycle the zone valves. A window running into the
+next one carries over.
 
 **The time clock wins.** `Switch.Set` overrides `follow` until the next input edge, so the
 controller never opens the enable while the clock is calling: a window ending at 06:00 must

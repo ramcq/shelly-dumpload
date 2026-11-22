@@ -271,7 +271,7 @@ DHW demand: .164 reads this device's input, never its relay
 | | Rung | Reads | Guarded by |
 |---|---|---|---|
 | 1 | The DHW time clock | its own `input:0` | nothing |
-| 2 | A DHW window | .209's switch status, the back-up heater on .164's `input:0`, and the local clock | buffer top or boiler flow at or above `window.minBufferTemp` (60 °C) |
+| 2 | A DHW window | .209's switch status, the back-up heater on .164's `input:0`, and the local clock | buffer top, or boiler flow while the Fröling is heating, at or above `window.minBufferTemp` (60 °C) |
 
 The rules are in [CONTROLS.md](CONTROLS.md#dhw).
 
@@ -281,22 +281,26 @@ The rules are in [CONTROLS.md](CONTROLS.md#dhw).
   unguarded, slot or not; it needs no clock. The lock closing cancels it. While the back-up
   heater is on, every hour is a window (`back-up 08:00`), on the same clock; slots and the
   entry window outrank it.
-- **Guard:** the higher of buffer top (`temperature/100`) and boiler flow (`temperature/103`);
-  a reading that has not arrived, or arrived empty or null, is left out, not read as cold.
+- **Guard:** the higher of buffer top (`temperature/100`) and boiler flow (`temperature/103`).
+  Boiler flow counts only while the Fröling's status code (`digitalinput/102/FurnaceStatusCode`)
+  is `window.heatingStatus` (3, Heating). A reading that has not arrived, or arrived empty or
+  null, is left out, not read as cold.
 - **Unguarded:** with `temperature/100/Connected` at 0, empty or null, or no reading for
   `startupGrace` (5 min) after the last connect, a shortage window runs without the guard. The
-  status line shows `(blind)`. A back-up heater window never runs unguarded.
+  status line shows `(blind)`. A boiler flow reading is a reading whether or not it counts
+  toward the guard. A back-up heater window never runs unguarded.
 - **Latch:** once the guard passes, the enable stays closed to the end of the window, and
   across two shortage windows that touch; a back-up heater window is guarded afresh each
   hour. The latch is set in the poll that commands the relay. A broker drop forgets the
   back-up heater, but a window already held runs to the end of its hour.
 - **Restart:** nothing is stored. A relay found closed is left alone while the lock, the
-  back-up heater or a temperature is outstanding, up to `startupGrace`. A restart during
-  shortage waits for a new entry window. Polls every 30 s.
+  back-up heater, a temperature or the Fröling status is outstanding, up to `startupGrace`.
+  A restart during shortage waits for a new entry window. Polls every 30 s.
 
-**What it reads.** Five subscriptions: .209's `switch:0` status, .164's `input:0` status
-(the back-up heater), `temperature/100/Temperature`, `temperature/103/Temperature` and
-`temperature/100/Connected`. Its own `input:0` it reads locally.
+**What it reads.** Six subscriptions: .209's `switch:0` status, .164's `input:0` status
+(the back-up heater), `temperature/100/Temperature`, `temperature/103/Temperature`,
+`digitalinput/102/FurnaceStatusCode` and `temperature/100/Connected`. Its own `input:0` it
+reads locally.
 
 **What it requires.** The device ID in `config.device`; an unrecognised device runs nothing
 and leaves the time clock passing through in hardware. `follow` with
@@ -308,8 +312,9 @@ the scheduled slots and back-up heater windows.
 **Configuration.** `config.window` (slots, entry window length, temperature guard);
 `config.heatPumpLock`; `config.backupHeater`; `config.device`.
 
-**Virtual components.** `text:200`, the status line: relay, lock, buffer top, boiler flow,
-time clock, back-up heater, window (`held` / `waiting`, or `entry waiting`) and the enable reason.
+**Virtual components.** `text:200`, the status line: relay, lock, buffer top, boiler flow
+(`heating` while it counts toward the guard), time clock, back-up heater, window (`held` /
+`waiting`, or `entry waiting`) and the enable reason.
 
 ## Common Patterns
 
@@ -322,7 +327,8 @@ The Cerbo publishes only on change. Each script sends an empty-payload keepalive
 subscribing (`MQTT.subscribe` takes effect only once the script returns to the main loop),
 then every 30 s with `suppress-republish` — or a full republish again while a reading it
 needs has not arrived: `vebus/276/State` (soc-relay, surplus-dump), the boiler input
-(heating-relay, thermal-dump), `/Connected` (thermal-dump, dhw), the temperatures (dhw).
+(heating-relay, thermal-dump), `/Connected` (thermal-dump, dhw), the temperatures and the
+Fröling status (dhw).
 
 ### Virtual Components
 One text component per script, for its status line. No settings are exposed.
