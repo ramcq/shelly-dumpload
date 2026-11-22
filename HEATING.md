@@ -135,6 +135,10 @@ the real stratification reading.
    manual blend 35 °C   ESBE mixer, WC       manual blend 35 °C 1 × annex cylinder
 ```
 
+The Fröling's flow also tees straight into the heat loop. The pipe between the tee and the
+buffer flows either way, depending on the boiler and heat loop pumps, so while the boiler's
+pump runs the house can take all of its heat.
+
 A bypass was made by removing the entrance
 vestibule TRV and replacing with a Danfoss lockshield so guests can't close it.
 
@@ -145,11 +149,14 @@ vestibule TRV and replacing with a Danfoss lockshield so guests can't close it.
 | Circuit | Zone | Emitter | Grant type | Regulation | Blending | Day / night |
 |---|---|---|---|---|---|---|
 | 1 | Annex | UFH | `Radiators` | Fixed 35 °C, hyst 1.0 °C | Manual valve | 20.5 / 18.0 °C |
-| 2 | House rads | Radiators | (mixed) | Weather, curve 1.1, shift 0 | ESBE VRG232 + ARA645 | n/a |
+| 2 | House rads | Radiators | (mixed) | Weather, curve 1.2, shift 0 | ESBE VRG232 + ARA645 | 21 °C, no night reduction |
 | 3 | Atrium | UFH | `Floor` | Fixed 35 °C, hyst 1.0 °C | Manual valve | 20.5 / 18.0 °C |
 
 All three on schedule mode with `Thermostat pump blockade = YES`; circuits 1 and 3 are
 `Pump only`.
+
+The house rads have no night reduction and run curve 1.2: on curve 1.1 the house did not
+recover from a setback.
 
 The Grant assumes circuit 1 is the direct, highest-temperature zone and won't take a
 mixed circuit there. The radiators need a motorised mixer — the buffer can be driven to >70 °C by
@@ -231,9 +238,12 @@ cylinder and atrium cupboards keep the AHS route open if EvoLink is ever added.
 | Heaters (service menu) | Value |
 |---|---|
 | Back-up heater | YES, 60 min delay, not in defrost |
-| Outside temp. start heater | YES, −1 °C |
+| Outside temp. start heater | YES, 5 °C |
 | Outside temp. force heater | YES, −7 °C |
 | DHW heater | NO (15 min delay) |
+
+The start temperature is high because the heat pump falls short of the flow temperature well
+above the design point; the 60-minute delay keeps the back-up heater to when it is needed.
 
 ---
 
@@ -335,12 +345,13 @@ In `Blackhouse Lodge/Energy/Heat Pump`:
 - `Installation Photos/` — plant room, buffer shed, atrium cupboard as-built
 
 In `docs/`: Grant DOC 0203 (Smart Controller — terminals, heat pump lock, back-up heater,
-AHS) and the Aerona 290 installation instructions.
+AHS), the Aerona 290 installation instructions, and the Lambdatronic 3200 Modbus map
+(`B1200522_ModBus Lambdatronic 3200_50-04_05-19_de.pdf`).
 
-In `~/dbus-froeling`: the Lambdatronic 3200 Modbus map
-(`B1200522_ModBus Lambdatronic 3200_50-04_05-19_de.pdf`) and the bridge that publishes
-buffer top, buffer bottom, boiler flow and furnace status to the Cerbo. Register offsets
-there are counted from 30001, so buffer top (32001) is offset 2000 and boiler flow (30001)
+In `~/dbus-froeling`: the bridge that publishes buffer top, buffer bottom, boiler flow and
+furnace status to the Cerbo. "Boiler flow" is
+`30001`, *Kesseltemperatur*, the boiler's own temperature, not a flow pipe reading. Register
+offsets there are counted from 30001, so buffer top (32001) is offset 2000 and boiler flow (30001)
 is offset 0.
 
 Monitoring: [ecoNET](https://www.econet24.com/view/device/243EDPN6KQ38CIH2S02K018/main/),
