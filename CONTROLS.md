@@ -185,11 +185,35 @@ inverses only on the shortage term. The back-up heater is the winter bivalent: a
 biomass supplements a heat pump that is still running.
 
 **The boiler needs no burn scheduling.** It has its own 70 °C buffer target, so a release with
-nothing to do costs nothing. A burn is roughly an hour: 1500 L from 40 to 70 °C is about
-52 kWh of heat, about 16 kWh of electricity at CoP 3.3.
+nothing to do costs nothing. Left to that target, a burn heats for about 2½ hours (67–251
+minutes measured) at about 40 kW, about 87 kWh, part to the house as it goes and the rest
+into the buffer: 1500 L from 47 to 77 °C is about 52 kWh.
 
-**A release lasts at least an hour.** By then the boiler may have started an ignition cycle,
-which is the expensive part. Nothing delays a release, and nothing but time withdraws one.
+**The heat pump makes the heat; the biomass keeps the house comfortable.** The heat pump turns
+free generation into heat, so it should run whenever it can. The boiler is released when the
+heat pump falls short, and each release should buy a burn worth its ignition.
+
+**A release lasts at least 90 minutes.** Every release is a full ignition: about 14 minutes
+from Ready to heating, up to 38 from a boiler still hot in Shutdown Wait, and about 2 kWh net
+per ignition before the unmeasured ignition charge. In emoncms (feeds 549368 and 550718,
+11–25 Nov 2026) the Grant dropped its back-up heater as its flow reached target, 35–55
+minutes into a release, which left burns about 25 minutes of heating with 15–40% of their heat
+spent on overhead. 90 minutes from the release gives
+50–80 minutes of heating and about 5% overhead
+([ADR 0007](docs/adr/0007-a-release-stands-for-90-minutes.md)).
+
+- The hold counts from the relay closing, so it reads nothing from the boiler and works with
+  the bridge down. A relay closed by hand, or found closed when the script starts, is held
+  the same, so a redeploy during a burn does not cut it short.
+- A fuel bed left by a dropped release burns out in Shutdown Wait. On the same emoncms
+  history its heat, about 6 kWh, reached the buffer: dropping a release loses no heat, only
+  the next ignition.
+- .123's back-up heater windows follow the back-up heater, not the release.
+
+**.164 drives its relay from its input, not by `follow`.** A `follow` relay opens in hardware the
+moment the Grant drops the back-up heater, before the script could hold it, and the Fröling
+starts its shutdown on an open contact (Lambdatronic H 3200 – T4e service handbook,
+B1820023 §2, KM-14, p. 10): [ADR 0006](docs/adr/0006-boiler-release-is-driven-by-its-script.md).
 
 **The lock sheds the immersions on a generator run too,** even when the time switch is
 calling. The cost is up to 2.7 kW less load on a genset that is running anyway.
@@ -349,9 +373,9 @@ The Fröling needs to move periodically even when no heat is needed, to keep aug
 and ignition free of tar and moisture, and it may sit idle through damp weather now the heat
 pump carries the heating.
 
-Every other Sunday at 11:00 the boiler is released for an hour (the minimum on time), unless
-it has been seen to light in the previous 14 days. Ignitions are remembered in RAM, so a
-reboot costs at most one unneeded exercise. In summer, with the buffer held at 75 °C by the
+Every other Sunday at 11:00 the boiler is released for 90 minutes (the minimum on time),
+unless it has been seen to light in the previous 14 days. Ignitions are remembered in RAM, so
+a reboot costs at most one unneeded exercise. In summer, with the buffer held at 75 °C by the
 immersions, a slot may pass without a burn.
 
 ---
@@ -384,11 +408,17 @@ existing controls, what the system did before the Shelly; for a dump load, off.
 | Relay | Configuration | Unscripted behaviour |
 |---|---|---|
 | Heat Pump Enable (.209) | `detached`, `initial_state: "on"`, no `auto_on`/`auto_off` | Heat pump runs. Nothing is wired to its input, so `match_input` would lock it out on every power cycle |
-| Boiler Release (.164) | `follow`, `match_input` | The back-up heater releases the boiler in hardware. The relay is normally-open and cannot be a changeover |
+| Boiler Release (.164) | `detached`, `initial_state: "off"` | Not released: without the script the back-up heater does not reach the boiler. The relay is normally-open and cannot be a changeover |
 | DHW Enable (.123) | `follow`, `match_input` | The time clock passes straight through |
 | Buffer immersions (.65, .161) | `detached`, `initial_state: "off"` | Nothing dumps; an input edge cannot override the controller |
 | DHW immersions (.88 .91 .100) | `detached`, `initial_state: "off"` | Nothing heats until a controller says so |
 | DHW immersion lead relay (.90) | `follow`, `match_input` | The manual time switch still makes hot water |
 
-A `Switch.Set` overrides `follow` until the next input edge, so a script can hold .164, .123
+A `Switch.Set` overrides `follow` until the next input edge, so a script can hold .123
 or the lead relay closed for its own reasons without giving up the hardware path.
+
+`match_input` needs `follow`: on .164 (firmware 2.2.0) `Switch.SetConfig` rejects it with
+`detached` as an invalid combination. So .164, which
+must be `detached` to hold a release
+([ADR 0006](docs/adr/0006-boiler-release-is-driven-by-its-script.md)), boots with its relay
+open until the script starts.

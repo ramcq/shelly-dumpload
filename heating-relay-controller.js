@@ -6,12 +6,13 @@
 // 70 °C buffer target and decides whether to fire.
 //
 // Ladder, first match wins:
-//   1. Back-up heater - the Grant's back-up heater output, on this relay's input (hardware
-//                       `follow` acts on it without the script)
+//   1. Back-up heater - the Grant's back-up heater output, on this relay's input
 //   2. DHW demand     - the DHW time clock, on .123's input
 //   3. Shortage       - the heat pump lock (.209) open for 30 minutes
 //   4. Exercise run   - every other Sunday at 11:00, unless an ignition was seen in the last
 //                       14 days
+//
+// Every closing of the relay is held for the minimum on time.
 //
 // Rules and reasoning in CONTROLS.md#shedding-is-not-the-same-as-making-heat.
 
@@ -46,7 +47,7 @@ let config = {
 
   release: {
     sustainedAfter: 30 * 60 * 1000,    // How long the lock must be open before releasing
-    minimumOnTime: 60 * 60 * 1000,     // A release this script makes is not dropped sooner
+    minimumOnTime: 90 * 60 * 1000,     // A closed relay is not opened sooner
 
     // Exercise slot: UTC days since the epoch modulo 14 (3 is a Sunday), and the local hour.
     exerciseCycleDays: 14,
@@ -57,7 +58,7 @@ let config = {
 
   // Topics to monitor (will be prefixed with N/<portalId>/)
   topics: {
-    boilerOperating: "digitalinput/102/State" // Boiler digital input (10=running, 11=stopped)
+    boilerOperating: "digitalinput/102/State"  // 10 = in a burn, 11 = not
   },
 
   // Virtual component IDs
@@ -66,7 +67,6 @@ let config = {
   },
 
   initialKeepaliveDelay: 1000,  // ms after subscribing before asking for a republish
-  startupGrace: 5 * 60 * 1000,  // ms a relay found closed waits for the readings
   checkInterval: 30 * 1000, // 30 seconds in milliseconds
 
   // Debug mode
@@ -82,7 +82,6 @@ let state = {
 
   // Uptime in ms (see docs/adr/0003)
   nowUptime: null,
-  startedAtUptime: null,
 
   // Device identity
   identityKnown: false,
@@ -92,7 +91,7 @@ let state = {
   relayIsOn: false,          // Current relay state (actual)
   intendedRelayOn: false,    // State last commanded
   backupHeaterOn: false,     // The Grant's back-up heater output, on this relay's input
-  releasedAtUptime: null,    // When this script last released, for the minimum on time
+  releasedAtUptime: null,    // When the relay closed, by any means; null while open
 
   // The heat pump lock. Kept across a broker drop.
   lockIsClosed: false,
@@ -103,7 +102,7 @@ let state = {
   dhwDemand: false,
   dhwDemandReceived: false,
 
-  // The boiler input, for observing ignitions
+  // The boiler input: whether a burn is in progress, and ignitions
   boilerOperating: null,     // true, false, or null with no reading
   boilerReceived: false,     // A boiler message heard, even an empty one
   lastIgnitionUptime: null,
@@ -121,22 +120,9 @@ function refreshUptime() {
   }
 
   state.nowUptime = sys.uptime * 1000;
-
-  if (state.startedAtUptime === null) {
-    state.startedAtUptime = state.nowUptime;
-  }
 }
 
 refreshUptime();
-
-// True until the grace has run out, or while uptime has never been read.
-function withinStartupGrace() {
-  if (state.nowUptime === null || state.startedAtUptime === null) {
-    return true;
-  }
-
-  return state.nowUptime - state.startedAtUptime < config.startupGrace;
-}
 
 // ===== Virtual component handles =====
 let handles = {
@@ -191,6 +177,20 @@ function determineDeviceIdentity() {
 function shortageDue() {
   return state.lockOpenSinceUptime !== null && state.nowUptime !== null &&
          state.nowUptime - state.lockOpenSinceUptime >= config.release.sustainedAfter;
+}
+
+// Starts the hold on a closing, whoever closed it, and clears it on an opening.
+function noteRelay(on) {
+  if (!on) {
+    state.releasedAtUptime = null;
+  } else if (state.releasedAtUptime === null) {
+    state.releasedAtUptime = state.nowUptime;
+  }
+}
+
+function withinMinimumOnTime() {
+  return state.releasedAtUptime !== null && state.nowUptime !== null &&
+         state.nowUptime - state.releasedAtUptime < config.release.minimumOnTime;
 }
 
 // Inside the exercise slot, with a synchronised clock and no recent ignition.
@@ -258,6 +258,9 @@ function updateStatus(event) {
 
   let reason = releaseReason();
   let releasePart = reason !== "" ? ", Released: " + reason : "";
+  if (reason === "" && state.relayIsOn && withinMinimumOnTime()) {
+    releasePart = ", Held: minimum on time";
+  }
 
   let eventPart = event ? ": " + event : "";
 
@@ -365,10 +368,10 @@ function setupEventHandlers() {
         return;
       }
 
-      // Usually `follow` opening the relay on a back-up heater edge; check whether anything
-      // else still wants it closed.
+      // Someone switched it by hand; check whether anything still wants it closed.
       state.relayIsOn = newState;
       state.intendedRelayOn = newState;
+      noteRelay(newState);
       logDebug("Relay state changed externally to: " + newState);
       checkSystemState();
     }
@@ -467,7 +470,7 @@ function processFroelingMessage(relativeTopic, message) {
 
   if (wasOperating !== state.boilerOperating) {
     console.log("Boiler " + (state.boilerOperating === null ? "unreadable"
-      : (state.boilerOperating ? "operating" : "stopped")));
+      : (state.boilerOperating ? "burning" : "not burning")));
   }
 
   if (state.boilerOperating === true && wasOperating === false) {
@@ -659,6 +662,7 @@ function updateDeviceState() {
     if (state.relayIsOn !== switchStatus.output) {
       state.relayIsOn = switchStatus.output;
       state.intendedRelayOn = switchStatus.output;
+      noteRelay(state.relayIsOn);
       logDebug("Relay state synced: " + state.relayIsOn);
     }
   }
@@ -677,7 +681,7 @@ function turnRelayOn(reason) {
   logDebug("Attempting to release the boiler: " + reason);
 
   state.intendedRelayOn = true;
-  state.releasedAtUptime = state.nowUptime;
+  noteRelay(true);
 
   Shelly.call(
     "Switch.Set",
@@ -686,6 +690,7 @@ function turnRelayOn(reason) {
       if (error_code !== 0) {
         console.log("Error releasing the boiler: " + error_message);
         state.intendedRelayOn = state.relayIsOn;
+        noteRelay(state.relayIsOn);
         return;
       }
 
@@ -712,6 +717,7 @@ function turnRelayOff(reason) {
       }
 
       state.relayIsOn = false;
+      noteRelay(false);
       console.log("Boiler release dropped: " + reason);
       updateStatus(reason);
     }
@@ -730,7 +736,6 @@ function checkSystemState() {
 
   let reason = releaseReason();
 
-  // Not commanded if already on, so as not to override `follow` for the back-up heater
   if (reason !== "") {
     if (!state.relayIsOn) {
       turnRelayOn(reason);
@@ -742,15 +747,8 @@ function checkSystemState() {
     return;
   }
 
-  if (state.releasedAtUptime !== null &&
-      state.nowUptime - state.releasedAtUptime < config.release.minimumOnTime) {
+  if (withinMinimumOnTime()) {
     logDebug("Within the minimum on time - leaving the release");
-    return;
-  }
-
-  // A relay found closed at startup waits until the lock and the DHW clock have been heard.
-  if ((!state.lockKnown || !state.dhwDemandReceived) && withinStartupGrace()) {
-    logDebug("Released, and still waiting on the lock or the DHW clock");
     return;
   }
 

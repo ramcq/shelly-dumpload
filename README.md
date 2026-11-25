@@ -231,14 +231,14 @@ command to burn — see [GLOSSARY.md](GLOSSARY.md)
 
 | | Rung | Reads | Releases |
 |---|---|---|---|
-| 1 | The back-up heater, the Grant's output on terminal H1 | its own `input:0` | at once; hardware `follow` has already closed the relay |
+| 1 | The back-up heater, the Grant's output on terminal H1 | its own `input:0` | at once, on the input edge |
 | 2 | DHW demand | .123's `input:0` (the DHW time clock) | at once |
 | 3 | Shortage | .209's switch status | once the lock has been open `release.sustainedAfter` (30 min) |
 | 4 | Exercise run | the clock, `digitalinput/102/State` | every other Sunday at 11:00 local, unless an ignition was seen in the last 14 days |
 
-- A release this script makes lasts at least `release.minimumOnTime` (60 min). A relay found
-  closed at startup is left alone until the lock and the DHW clock have been heard, or for
-  `startupGrace` (5 min).
+- Every closing of the relay is held for at least `release.minimumOnTime` (90 min): a
+  release by any rung, a closing by hand, or a relay found closed at startup. Then it opens
+  once no rung asks.
 - An ignition is a stopped-to-running edge on the boiler input, held in RAM only. An empty
   or null boiler message leaves the state unread, so the reading after it is not an edge.
 - The exercise day is UTC days since the epoch modulo 14 equal to 3; the hour is local.
@@ -250,15 +250,16 @@ command to burn — see [GLOSSARY.md](GLOSSARY.md)
 `digitalinput/102/State`. Its own `input:0` it reads locally.
 
 **What it requires.** The device ID in `config.device`; anywhere else it does nothing.
-`follow` with `initial_state: "match_input"` ([relay configuration](CONTROLS.md#relay-configuration)).
-`status_ntf`, which the script turns on (rebooting) if off. A synchronised clock, for the
-exercise run only.
+`detached` with `initial_state: "off"`
+([relay configuration](CONTROLS.md#relay-configuration)). `status_ntf`, which the script turns on
+(rebooting) if off. A synchronised clock, for the exercise run only.
 
-**Configuration.** `config.release` (the 30 min, the 60 min, the exercise slot),
+**Configuration.** `config.release` (the 30 min, the 90 min, the exercise slot),
 `config.heatPumpLock`, `config.dhwClock`, `config.device`.
 
 **Virtual components.** `text:200`, the status line: relay, lock (with how long it has been
-open), boiler, DHW clock, back-up heater, time since the last ignition, and the release reason.
+open), boiler, DHW clock, back-up heater, time since the last ignition, and the release reason,
+or "Held: minimum on time" while the hold keeps a relay nothing asks for.
 
 ### dhw-controller.js
 

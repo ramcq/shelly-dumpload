@@ -65,11 +65,31 @@ function wallClock(unixSeconds, hhmm, synced) {
   };
 }
 
-// The relay as found at startup rather than released by this run.
+// The relay with no hold running: open, or closed by a release whose hold has run out.
 function settle(mod, relayIsOn) {
   mod.state.relayIsOn = relayIsOn;
   mod.state.intendedRelayOn = relayIsOn;
-  mod.state.releasedAtUptime = null;
+  mod.state.releasedAtUptime = relayIsOn
+    ? mod.state.nowUptime - hold(mod) - MINUTES
+    : null;
+}
+
+function hold(mod) {
+  return mod.config.release.minimumOnTime;
+}
+
+function toggleRelay(loaded, on) {
+  loaded.statuses["switch:0"] = { id: 0, output: on };
+  loaded.handlers.event({ name: "switch", info: { event: "toggle", state: on } });
+}
+
+// Booted with the lock closed, the DHW clock off and the boiler stopped.
+function bootHeard(loaded) {
+  loaded.boot();
+  loaded.deliver(HP_LOCK, { id: 0, output: true });
+  loaded.deliver(DHW_CLOCK, { id: 0, state: false });
+  loaded.deliver("N/" + PORTAL + "/" + loaded.mod.config.topics.boilerOperating,
+    { value: STOPPED });
 }
 
 function switchCommands(calls) {
@@ -123,7 +143,7 @@ test("the back-up heater releases the boiler", () => {
   assert.deepStrictEqual(switchCommands(calls), [true]);
 });
 
-test("a back-up heater the hardware has already answered is not commanded again", () => {
+test("a release already closed is not commanded again", () => {
   const { mod, calls } = loadRelease();
   settle(mod, true);
   mod.state.backupHeaterOn = true;
@@ -281,15 +301,40 @@ test("the exercise run lasts the minimum on time", () => {
   mod.checkSystemState();
   assert.deepStrictEqual(switchCommands(calls), [true]);
 
-  wait(mod, 41 * MINUTES);
-  wallClock(SLOT_DAY_S + 11 * 3600 + 3060, "12:51");
+  const end = 50 + hold(mod) / MINUTES + 1; // minutes after 11:00
+  wait(mod, hold(mod) - 20 * MINUTES + MINUTES);
+  wallClock(SLOT_DAY_S + 10 * 3600 + end * 60,
+    String(11 + Math.floor(end / 60)) + ":" + String(end % 60).padStart(2, "0"));
   mod.checkSystemState();
   assert.deepStrictEqual(switchCommands(calls), [true, false]);
 });
 
 // ===== Holding and dropping =====
 
-test("a release this script made stands for an hour", () => {
+// The Grant drops its back-up heater when its flow reaches target, often while the burn is still
+// young. See CONTROLS.md#shedding-is-not-the-same-as-making-heat.
+test("a back-up heater release is held for the minimum on time after the heater drops", () => {
+  const { mod, calls } = loadRelease();
+  settle(mod, false);
+  heardEverything(mod);
+  mod.state.backupHeaterOn = true;
+  mod.checkSystemState();
+  mod.state.relayIsOn = true;
+  boiler(mod, true);
+
+  wait(mod, 40 * MINUTES);
+  mod.state.backupHeaterOn = false;
+  mod.checkSystemState();
+  wait(mod, hold(mod) - 41 * MINUTES);
+  mod.checkSystemState();
+  assert.deepStrictEqual(switchCommands(calls), [true]);
+
+  wait(mod, 2 * MINUTES);
+  mod.checkSystemState();
+  assert.deepStrictEqual(switchCommands(calls), [true, false]);
+});
+
+test("a release is held for the minimum on time", () => {
   const { mod, calls } = loadRelease();
   settle(mod, false);
   heardEverything(mod);
@@ -305,12 +350,12 @@ test("a release this script made stands for an hour", () => {
   withJumpedWallClock(function () { mod.checkSystemState(); });
   assert.deepStrictEqual(switchCommands(calls), [true]);
 
-  wait(mod, 56 * MINUTES);
+  wait(mod, hold(mod) - 4 * MINUTES);
   mod.checkSystemState();
   assert.deepStrictEqual(switchCommands(calls), [true, false]);
 });
 
-test("a relay found closed is dropped once nothing asks for it", () => {
+test("a relay with its hold run out is dropped once nothing asks for it", () => {
   const { mod, calls } = loadRelease();
   settle(mod, true);
   heardEverything(mod);
@@ -320,16 +365,55 @@ test("a relay found closed is dropped once nothing asks for it", () => {
   assert.deepStrictEqual(switchCommands(calls), [false]);
 });
 
-test("a relay found closed waits for the lock and the DHW clock", () => {
-  const { mod, calls } = loadRelease();
-  settle(mod, true);
+test("a relay found closed at startup is held for the minimum on time", () => {
+  const loaded = loadRelease();
+  loaded.statuses["switch:0"] = { id: 0, output: true };
+  bootHeard(loaded);
 
-  mod.checkSystemState();
-  assert.deepStrictEqual(switchCommands(calls), []);
+  wait(loaded.mod, hold(loaded.mod) - MINUTES);
+  loaded.runTimers();
+  assert.deepStrictEqual(switchCommands(loaded.calls), []);
 
-  wait(mod, mod.config.startupGrace + 1000);
-  mod.checkSystemState();
-  assert.deepStrictEqual(switchCommands(calls), [false]);
+  wait(loaded.mod, 2 * MINUTES);
+  loaded.runTimers();
+  assert.deepStrictEqual(switchCommands(loaded.calls), [false]);
+});
+
+test("a relay closed by hand is held for the minimum on time", () => {
+  const loaded = loadRelease();
+  bootHeard(loaded);
+
+  toggleRelay(loaded, true);
+  wait(loaded.mod, hold(loaded.mod) - MINUTES);
+  loaded.runTimers();
+  assert.deepStrictEqual(switchCommands(loaded.calls), []);
+
+  wait(loaded.mod, 2 * MINUTES);
+  loaded.runTimers();
+  assert.deepStrictEqual(switchCommands(loaded.calls), [false]);
+});
+
+test("a relay opened and closed again starts a fresh hold", () => {
+  const loaded = loadRelease();
+  bootHeard(loaded);
+  loaded.deliver(DHW_CLOCK, { id: 0, state: true });
+  loaded.runTimers();
+  loaded.answer("Switch.Set");
+  loaded.statuses["switch:0"] = { id: 0, output: true };
+  loaded.deliver(DHW_CLOCK, { id: 0, state: false });
+
+  wait(loaded.mod, 30 * MINUTES);
+  toggleRelay(loaded, false);
+  wait(loaded.mod, 10 * MINUTES);
+  toggleRelay(loaded, true);
+
+  wait(loaded.mod, hold(loaded.mod) - MINUTES);
+  loaded.runTimers();
+  assert.deepStrictEqual(switchCommands(loaded.calls), [true]);
+
+  wait(loaded.mod, 2 * MINUTES);
+  loaded.runTimers();
+  assert.deepStrictEqual(switchCommands(loaded.calls), [true, false]);
 });
 
 // ===== Status =====
@@ -346,6 +430,19 @@ test("the status line shows the relay, the lock and the reason", () => {
   assert.ok(text.indexOf("Boiler Release OFF") >= 0, text);
   assert.ok(text.indexOf("HP Locked 31m") >= 0, text);
   assert.ok(text.indexOf("Released: shortage") >= 0, text);
+});
+
+test("the status line says when the minimum on time is holding the release", () => {
+  const { mod } = loadRelease();
+  settle(mod, false);
+  heardEverything(mod);
+  dhwClock(mod, true);
+  mod.checkSystemState();
+  mod.state.relayIsOn = true;
+  dhwClock(mod, false);
+
+  const text = statusText(mod);
+  assert.ok(text.indexOf("Held: minimum on time") >= 0, text);
 });
 
 test("it claims no reading it has not been given", () => {
@@ -442,6 +539,31 @@ test("through the broker: a DHW demand releases the boiler on the poll", () => {
   loaded.runTimers();
   assert.deepStrictEqual(switchCommands(loaded.calls), [true],
     "the poll after the relay reported closed commanded it again");
+});
+
+test("through the broker: the back-up heater's input releases for the minimum on time", () => {
+  const loaded = loadRelease();
+  loaded.boot();
+  loaded.deliver(HP_LOCK, { id: 0, output: true });
+  loaded.deliver(DHW_CLOCK, { id: 0, state: false });
+  loaded.deliver("N/" + PORTAL + "/" + loaded.mod.config.topics.boilerOperating,
+    { value: STOPPED });
+
+  loaded.statuses["input:0"] = { id: 0, state: true };
+  loaded.handlers.event({ name: "input", info: { event: "toggle", state: true } });
+  assert.deepStrictEqual(switchCommands(loaded.calls), [true]);
+  loaded.answer("Switch.Set");
+  loaded.statuses["switch:0"] = { id: 0, output: true };
+
+  wait(loaded.mod, 40 * MINUTES);
+  loaded.statuses["input:0"] = { id: 0, state: false };
+  loaded.handlers.event({ name: "input", info: { event: "toggle", state: false } });
+  loaded.runTimers();
+  assert.deepStrictEqual(switchCommands(loaded.calls), [true]);
+
+  wait(loaded.mod, hold(loaded.mod) - 39 * MINUTES);
+  loaded.runTimers();
+  assert.deepStrictEqual(switchCommands(loaded.calls), [true, false]);
 });
 
 // A vanished dbus-froeling leaves an empty retained message: the boiler state is unknown,

@@ -74,6 +74,16 @@ To permit the Fröling to fire. The boiler decides for itself whether it actuall
 based on its own buffer target; releasing it is permission, never a command to burn.
 _Avoid_: Start the boiler, fire the boiler, enable biomass
 
+**Burn**:
+The Fröling's run from starting up until it begins shutting down. A release permits a burn;
+the boiler decides whether one happens. Shutdown is not part of it.
+_Avoid_: Firing, cycle
+
+**Ignition**:
+The period at the start of a burn when fuel is first loaded and lit, beginning at the
+stopped-to-running edge.
+_Avoid_: Start, light-up
+
 **Back-up heater**:
 The Grant's output asking for supplementary heat when the heat pump alone cannot meet demand
 below the bivalent point; Grant's name for terminal H1. Here it releases the biomass rather
