@@ -159,7 +159,7 @@ per channel, and the instance order is **not** the channel order:
 | `acload/57` | .161 | **1** | Buffer immersion 2 |
 | `acload/58` | .161 | **0** | Buffer immersion 1 |
 | `acload/59` | .65 | 0 | Buffer immersion 4 |
-| `acload/60` | .89 | — | Heat pump meter, no switchable output |
+| `heatpump/60` | .89 | — | Heat pump meter, no switchable output |
 
 ### The intermittently powered relay
 

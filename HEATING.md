@@ -282,7 +282,7 @@ three cylinder stats downstream decide whether heat actually moves.
 - The heat pump modulates its pump on ΔT, so it mixes the buffer. The Fröling modulates to
   its flow temperature. The heat loop runs at a fixed flow rate, continuously at low flow
   temperatures.
-- Heat pump consumption is metered by a Shelly Pro 3EM and reaches the Cerbo as `acload/60`,
+- Heat pump consumption is metered by a Shelly Pro 3EM and reaches the Cerbo as `heatpump/60`,
   so it is visible in VRM and to any script — see [POWER.md](POWER.md).
 
 ---

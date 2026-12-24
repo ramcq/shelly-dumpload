@@ -36,6 +36,7 @@ SYSTEM = [
     ("Tracker solar (pvinverter/31) W", "pvinverter/31/Ac/Power"),
     ("Ground solar (pvinverter/21) W", "pvinverter/21/Ac/Power"),
     ("DC hydro (dcsource/279) W", "dcsource/279/Dc/0/Power"),
+    ("Heat pump W", "heatpump/60/Ac/Power"),
     ("EVCS W", "evcharger/40/Ac/Power"),
     ("Buffer top C", "temperature/100/Temperature"),
     ("Buffer bottom C", "temperature/101/Temperature"),
