@@ -329,6 +329,8 @@ Plant issues only. Device and metering issues are in [POWER.md](POWER.md).
 | Altitude correction to the design temperature | Certificate says −5.4 °C; at ~370 m the MCS rule gives −7.2 °C, so the 17.7 kW heat loss is understated |
 | Towel rails on the DHW circuit | Plumbed onto DHW rather than the radiator circuit, so they run at cylinder temperature outside the weather-compensated zone |
 | Heat loop pump mixing the buffer | ΔT pump, or remove the plate heat exchanger |
+| Radiators overheat while a cylinder charges from a hot buffer | The mixer cannot hold the radiator flow down, though fully shut to the hot supply; it can once the charge ends. Likely cause: the cylinder and radiator returns are shared, from the old S-plan, and join before the mixer's return take-off, so the radiator pump draws hot cylinder return. Trace the join; if confirmed, move it to the heat exchanger side of the take-off. Until then, turn circuit 2 off for a planned charge |
+| Plate heat exchanger sizing | Unproven. At about 30 l/min and 77 °C flow, the buffer side returned at 69 °C, about 16 kW, during a cylinder charge. Either the exchanger or the flow on the house side could be the limit; house side flow and return temperatures would tell which |
 | Living 1 and Kitchen 3 radiators undersized at 45 °C | Accepted on stove and cooking gains; upgrade if they struggle |
 
 ## References
