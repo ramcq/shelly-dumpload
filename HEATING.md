@@ -238,7 +238,7 @@ cylinder and atrium cupboards keep the AHS route open if EvoLink is ever added.
 | Heaters (service menu) | Value |
 |---|---|
 | Back-up heater | YES, 60 min delay, not in defrost |
-| Outside temp. start heater | YES, 5 °C |
+| `Outside temp. start heater` | YES, 4 °C |
 | Outside temp. force heater | YES, −7 °C |
 | DHW heater | NO (15 min delay) |
 
