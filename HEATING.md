@@ -183,9 +183,9 @@ rads are on Danfoss TRVs.
 
 ### DHW
 
-Normally direct electric immersion off surplus — the DHW immersions, which are dump loads
-whenever surplus is available and intentional water heating whenever the time switch says
-so. Indirect DHW from the buffer is the fallback when power is short and the biomass is
+Normally direct electric immersion — the DHW immersions, which are dump loads whenever surplus
+is available and intentional water heating in their immersion slots and whenever the time switch
+says so. Indirect DHW from the buffer is the fallback when power is short and the biomass is
 running, on windows the controller opens in place of the time clock. There is no case for
 taking DHW from the buffer while the immersions can do it, except for the towel rails
 ([CONTROLS.md](CONTROLS.md#dhw)).

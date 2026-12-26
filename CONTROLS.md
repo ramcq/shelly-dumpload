@@ -175,7 +175,7 @@ a cleared back-up heater opens no DHW windows.
 | Actuator | Rule |
 |---|---|
 | Heat Pump Enable (.209) | Open on inverter overload; otherwise closed unless in shortage, closed while the Fröling is faulted; closes only with 7.5 kW of headroom |
-| DHW immersions (`soc-relay-controller.js`) | Shed while the lock is open, time switch included; otherwise their SOC bands |
+| DHW immersions (`soc-relay-controller.js`) | Shed while the lock is open, time switch included; otherwise the time switch, **or** an immersion slot, **or** their SOC bands |
 | Buffer immersions (`surplus-dump-controller.js`) | Surplus tracking across three constant stages and the dimmer |
 | Boiler Release (.164) | The back-up heater, **or** DHW demand, **or** the lock open 30 minutes, **or** the exercise slot |
 | DHW Enable (.123) | The time clock, unconditionally; **or** a DHW window, in shortage or while the back-up heater is on |
@@ -276,6 +276,35 @@ The two left elements share an offset because the top one rarely calls, so the p
 2.7 kW load in practice. Left at 0 s keeps the click when the time switch closes. Shedding
 (the lock opening, the time switch turning off) never waits. Starting several scripts at once
 is not staggered, so deploy them one at a time.
+
+---
+
+## Immersion slots
+
+**Each cylinder has two hours in every six,** whatever its SOC band says, one cylinder at a time:
+
+| Cylinder | Slots at |
+|---|---|
+| Annex (.100) | 00:00, 06:00, 12:00, 18:00 |
+| Right (.91) | 02:00, 08:00, 14:00, 20:00 |
+| Left, bottom element (.90) | 04:00, 10:00, 16:00, 22:00 |
+
+The SOC bands alone heat water only near a full battery, so a few hours of heavy load below 94%
+leave the cylinders cold. A slot gives up to 5.4 kWh, about 21 kWh a day per cylinder, and the
+immersion's thermostat ends the draw when the water is hot. The decision:
+[ADR 0008](docs/adr/0008-hot-water-is-made-in-rolling-slots.md).
+
+- **Surplus stays with the SOC bands.** They run alongside the slots, so no slot is placed or
+  lengthened to catch solar.
+- **The lock is the only SOC floor.** Shortage sheds a slot like any other load, so slots draw
+  on the battery down to 40%. A lock never heard from opens no slot, since nothing else would
+  stop one; the time switch and the bands still work.
+- **The clock is the device's own,** synchronised over the internet, so slots survive a reboot
+  with nothing stored. A device that has not synchronised since boot runs no slot.
+- **The time switch is the override.** It asks for all four immersions at once and is left off
+  otherwise. It runs from the mains frequency, which varies off grid, so it does not keep time.
+- **The left cylinder's top element has no slot.** The bottom one heats the whole cylinder, so
+  the top one rarely calls.
 
 ---
 

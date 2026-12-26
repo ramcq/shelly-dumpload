@@ -8,7 +8,8 @@
 // Two roles, resolved from the device ID at startup. See CONTROLS.md#shortage.
 //   Dump load (.88 .90 .91 .100) - DHW immersions on a narrow SOC band. Ladder: inverter
 //                                  overload, heat pump lock open, local input, lead relay
-//                                  input (time switch), VE.Bus state, SOC + generation
+//                                  input (time switch), VE.Bus state, immersion slot,
+//                                  SOC + generation
 //   Shortage lead (.209)         - relay open on inverter overload, then on shortage: SOC
 //                                  band 30-90%, or VE.Bus not inverting; held closed while
 //                                  the Fröling is faulted
@@ -38,13 +39,20 @@ let config = {
   // Devices this script runs on, matched on device ID; an unlisted device does nothing.
   // `low` defaults to `high - 1`. `pollOffset` (ms) delays enabling after the lock closes
   // or the time switch turns on. See CONTROLS.md#dump-loads-together.
+  // `slotHour`: local hour the first immersion slot of the day starts; without it, no slots.
   relays: [
     { id: "543204558c6c", name: "DHW Left Top",     high: 96, pollOffset: 0 },
-    { id: "543204558fc8", name: "DHW Left Bottom",  high: 94, leadRelay: true, pollOffset: 0 },
-    { id: "dcda0ce04fb0", name: "DHW Right",        high: 95, pollOffset: 10 * 1000 },
-    { id: "dcda0ce06e98", name: "DHW Annex",        high: 96, pollOffset: 20 * 1000 },
+    { id: "543204558fc8", name: "DHW Left Bottom",  high: 94, leadRelay: true, pollOffset: 0, slotHour: 4 },
+    { id: "dcda0ce04fb0", name: "DHW Right",        high: 95, pollOffset: 10 * 1000, slotHour: 2 },
+    { id: "dcda0ce06e98", name: "DHW Annex",        high: 96, pollOffset: 20 * 1000, slotHour: 0 },
     { id: "d885ac0a3668", name: "HP Enable", shortageLead: true }
   ],
+
+  // Immersion slots, one cylinder at a time. See CONTROLS.md#immersion-slots.
+  slot: {
+    lengthHours: 2,
+    cycleHours: 6      // from one slot's start to the same cylinder's next
+  },
 
   // Shortage band, used by the shortage lead only. See CONTROLS.md#shortage.
   shortage: {
@@ -150,6 +158,7 @@ let state = {
   highSocThreshold: 0,
   lowSocThreshold: 0,
   pollOffset: 0,             // Delay before enabling on a lock or time switch edge
+  slotHour: null,            // First slot's start hour, or null for a relay without slots
   enableHeldUntilUptime: null,  // Uptime before which this relay may not enable
   edgeTimer: null,
 
@@ -210,6 +219,33 @@ function arrayContains(array, value) {
   return false;
 }
 
+// The local hour as text ("05"), or "" without a synchronised clock.
+function localHourText() {
+  let sys = Shelly.getComponentStatus("sys");
+
+  if (!sys || !sys.time || !sys.last_sync_ts) {
+    return "";
+  }
+
+  return sys.time.substring(0, 2);
+}
+
+// Whether this relay's immersion slot is running. False without a clock, or until the heat
+// pump lock is heard, since the lock is what bounds a slot's draw on the battery.
+function inImmersionSlot() {
+  if (state.slotHour === null || !state.lockKnown) {
+    return false;
+  }
+
+  let hour = localHourText();
+  if (hour === "") {
+    return false;
+  }
+
+  let cycle = config.slot.cycleHours;
+  return (parseInt(hour, 10) - state.slotHour + cycle) % cycle < config.slot.lengthHours;
+}
+
 // Find this device in the relay table and take its settings
 function applySettingsForDevice(deviceId) {
   for (let i = 0; i < config.relays.length; i++) {
@@ -228,6 +264,7 @@ function applySettingsForDevice(deviceId) {
     }
 
     state.pollOffset = relay.pollOffset !== undefined ? relay.pollOffset : 0;
+    state.slotHour = relay.slotHour !== undefined ? relay.slotHour : null;
 
     return true;
   }
@@ -336,6 +373,8 @@ function updateStatus(event) {
   // Only on relays that follow the lead relay
   let leadPart = state.leadRelayTopic ? ", Lead " + (state.leadInputActive ? "ON" : "OFF") : "";
 
+  let slotPart = inImmersionSlot() ? ", Slot" : "";
+
   let shortagePart = "";
   if (state.isShortageLead) {
     let shortage = inShortage();
@@ -353,7 +392,7 @@ function updateStatus(event) {
 
   let eventPart = event ? ": " + event : "";
 
-  let statusMessage = socPart + thresholdInfo + ", " + relayPart + genPart + inverterPart + vebusPart + inputPart + leadPart + shortagePart + eventPart;
+  let statusMessage = socPart + thresholdInfo + ", " + relayPart + genPart + inverterPart + vebusPart + inputPart + leadPart + slotPart + shortagePart + eventPart;
 
   logDebug("Status: " + statusMessage);
 
@@ -428,6 +467,10 @@ function finishSetup() {
   } else {
     console.log("High SOC Threshold: " + state.highSocThreshold + "%");
     console.log("Low SOC Threshold: " + state.lowSocThreshold + "%");
+    if (state.slotHour !== null) {
+      console.log("Immersion slot: " + config.slot.lengthHours + " h in every " +
+                 config.slot.cycleHours + ", first at " + state.slotHour + ":00");
+    }
   }
   console.log("Emergency Inverter Limit: " + config.inverter.emergencyLimit + "W");
   if (state.isShortageLead) {
@@ -1101,11 +1144,21 @@ function checkSystemState() {
     return;
   }
 
-  // PRIORITY 5: SOC-based control
+  // The slot and the band both need a SOC reading: without one nothing below can shed
   if (state.currentSoc <= 0) {
     logDebug("No SOC data available - no action taken");
     return;
   }
+
+  // PRIORITY 5: Immersion slot, whatever the SOC band says. See CONTROLS.md#immersion-slots
+  if (inImmersionSlot()) {
+    if (!state.relayIsOn && canSafelyEnable()) {
+      turnRelayOn("Immersion slot");
+    }
+    return;
+  }
+
+  // PRIORITY 6: SOC-based control
 
   let totalGeneration = state.acGeneration + state.dcGeneration;
   let sufficientGeneration = totalGeneration >= config.minGenerationPower;

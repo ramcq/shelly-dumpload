@@ -52,6 +52,11 @@ An immersion heater in a domestic hot water cylinder. Dual-purpose: scheduled wa
 heating when someone wants hot water, a dump load when surplus is available.
 _Avoid_: Cylinder immersion, tank immersion
 
+**Immersion slot**:
+A fixed period in which one cylinder's DHW immersion runs whatever the SOC band says, taken in
+turn with the other cylinders. Not a DHW window, which moves heat from the buffer.
+_Avoid_: Immersion timer, hot water schedule
+
 **Cylinder**:
 A domestic hot water vessel. There are three — two in the house, one in the annex — each
 with its own thermostat, and the plural matters: several design decisions exist because

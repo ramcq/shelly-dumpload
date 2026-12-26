@@ -49,6 +49,7 @@ const EXPORTED = [
   "requestFollowedStatus",
   "determineDeviceIdentity",
   "finishSetup",
+  "inImmersionSlot",
   // heating-relay-controller
   "refreshUptime",
   "releaseReason",

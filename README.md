@@ -77,7 +77,8 @@ wins:
 | 2 | Local input | On, after the headroom check | Dropped |
 | 3 | Lead relay input | Follows the time switch on .90, after the headroom check | Dropped |
 | 4 | VE.Bus state | On only in Inverting (9). No reading within `startupGrace` (5 min) does nothing; after that it counts as not inverting | Part of rung 1 |
-| 5 | SOC band | On at `high` with the generation gate and headroom check; off at `low` | No band |
+| 5 | Immersion slot | On in the relay's slot, after the headroom check, once SOC and the lock have been heard | No slot |
+| 6 | SOC band | On at `high` with the generation gate and headroom check; off at `low` | No band |
 
 - **VE.Bus state** also covers the AC inputs: a generator on either takes VE.Bus out of 9.
 - **Shortage** (.209 only): `config.shortage` (40% / 90%), VE.Bus state and
@@ -87,7 +88,11 @@ wins:
   `/Connected` 1 holds the relay closed through shortage, acting on the message. `/Connected`
   0, an empty or null message on either path, or a broker drop clears it. See
   [CONTROLS.md](CONTROLS.md#a-faulted-fröling-keeps-the-heat-pump-running).
-- **Generation gate:** no enable below `minGenerationPower` (500 W) of AC- plus DC-coupled
+- **Immersion slot:** `config.slot` (2 h in every 6), first at the relay's `slotHour`: Annex
+  00:00, Right 02:00, Left Bottom 04:00, by the device's own clock. No synchronised clock, no
+  slot. The generation gate does not apply. Left Top has none. See
+  [CONTROLS.md](CONTROLS.md#immersion-slots).
+- **Generation gate:** no SOC band enable below `minGenerationPower` (500 W) of AC- plus DC-coupled
   generation. On .209 the same figure resolves an unresolved latch.
 - **Headroom check:** inverter output plus `inverter.heaterPower` (2700 W), on .209
   `inverter.heatPumpMaxPower` (7500 W), under `inverter.emergencyLimit`, before every enable;
@@ -110,11 +115,13 @@ keeps asking for a republish until either arrives. Subscriptions: seven on .88, 
 `status_ntf`, which the script turns on (rebooting) if off.
 
 **Configuration.** `config.relays`: one row per device with its `name`, `high` threshold
-(`low` defaults to `high - 1`), `pollOffset`, and the `leadRelay` / `shortageLead` flags.
+(`low` defaults to `high - 1`), `pollOffset`, `slotHour`, and the `leadRelay` / `shortageLead`
+flags. `config.slot` holds how long a slot lasts and how often it repeats.
 `config.shortage` holds .209's thresholds. No threshold is exposed on the device; a
 `number:202` on the device is not read.
 
-**Virtual components.** `text:204`, the status line. On .209 it shows the shortage term
+**Virtual components.** `text:204`, the status line, with `Slot` while a slot runs.
+On .209 it shows the shortage term
 (`SHORTAGE: SOC 38%`) and `config.shortage` as the band, `[On:90%, Off:40%]`, and a faulted
 Fröling (`Fröling faulted (0), heat pump kept running`).
 

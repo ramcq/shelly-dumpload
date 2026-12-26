@@ -1504,3 +1504,130 @@ test("through the broker: a bridge that vanishes forgets the fault", () => {
   assert.deepStrictEqual(switchCommands(loaded.calls), [false],
     "a held fault kept the heat pump on after the bridge was gone");
 });
+
+// ===== Immersion slots =====
+
+// See CONTROLS.md#immersion-slots
+
+const BELOW_BANDS = 80; // % SOC - under every immersion's low threshold, above shortage
+
+// The device's clock at `hhmm`, or unsynchronised if null
+function setClock(loaded, hhmm) {
+  const uptimeOnly = global.Shelly.getComponentStatus;
+  global.Shelly.getComponentStatus = function (key) {
+    const status = uptimeOnly(key);
+    if (key !== "sys") return status;
+    return Object.assign({}, status, {
+      time: hhmm, last_sync_ts: hhmm === null ? null : 1755999000,
+    });
+  };
+}
+
+// A booted immersion, relay open, below its band, with the lock closed unless told otherwise
+function bootedImmersion(deviceId, hhmm, options) {
+  const opts = options || {};
+  const loaded = loadRelay(deviceId);
+  loaded.statuses["switch:0"] = { id: 0, output: opts.relayOn === true };
+  setClock(loaded, hhmm);
+  loaded.boot();
+  sendVictron(loaded, "vebusState", INVERTING);
+  sendVictron(loaded, "inverterOutput", 500);
+  if (opts.soc !== null) sendVictron(loaded, "batterySOC", opts.soc || BELOW_BANDS);
+  if (opts.lock !== null) loaded.deliver(HP_LOCK, { id: 0, output: opts.lock !== false });
+  advanceClock(MINUTES); // past any pollOffset
+  return loaded;
+}
+
+function hhmm(hour) {
+  return (hour < 10 ? "0" : "") + hour + ":00";
+}
+
+test("each cylinder gets its slots, one cylinder at a time, all day", () => {
+  const start = { [ANNEX]: 0, [RIGHT]: 2, [LEAD_RELAY]: 4 };
+
+  for (let hour = 0; hour < 24; hour++) {
+    const inSlot = [LEAD_RELAY, LEFT_TOP, RIGHT, ANNEX].filter((id) => {
+      const loaded = bootedImmersion(id, hhmm(hour));
+      loaded.runTimers();
+      return switchCommands(loaded.calls).indexOf(true) >= 0;
+    });
+    const expected = Object.keys(start).filter((id) => Math.floor((hour % 6) / 2) * 2 === start[id]);
+    assert.deepStrictEqual(inSlot, expected, "at " + hhmm(hour));
+  }
+});
+
+test("a slot turns the immersion on at the poll, and its end turns it off", () => {
+  const loaded = bootedImmersion(RIGHT, "01:59");
+  loaded.runTimers();
+  assert.deepStrictEqual(switchCommands(loaded.calls), []);
+
+  setClock(loaded, "02:00");
+  loaded.runTimers();
+  loaded.answer("Switch.Set");
+  loaded.statuses["switch:0"] = { id: 0, output: true };
+  assert.deepStrictEqual(switchCommands(loaded.calls), [true]);
+
+  setClock(loaded, "03:59");
+  loaded.runTimers();
+  assert.deepStrictEqual(switchCommands(loaded.calls), [true]);
+
+  setClock(loaded, "04:00");
+  loaded.runTimers();
+  assert.deepStrictEqual(switchCommands(loaded.calls), [true, false]);
+});
+
+test("a slot ending with SOC in the band leaves the dump load on", () => {
+  const loaded = bootedImmersion(RIGHT, "03:59", { relayOn: true, soc: 99 });
+  setClock(loaded, "04:00");
+  loaded.runTimers();
+  assert.deepStrictEqual(switchCommands(loaded.calls), []);
+});
+
+test("shortage sheds a slot on the message and keeps it shed", () => {
+  const loaded = bootedImmersion(RIGHT, "02:30", { relayOn: true });
+  loaded.deliver(HP_LOCK, { id: 0, output: false });
+  assert.deepStrictEqual(switchCommands(loaded.calls), [false]);
+
+  loaded.answer("Switch.Set");
+  loaded.statuses["switch:0"] = { id: 0, output: false };
+  loaded.runTimers();
+  assert.deepStrictEqual(switchCommands(loaded.calls), [false]);
+});
+
+test("no slot without a clock, a lock or a SOC reading", () => {
+  [["02:30", { lock: null }], ["02:30", { soc: null }], [null, {}]].forEach(([time, options]) => {
+    const loaded = bootedImmersion(RIGHT, time, options);
+    loaded.runTimers();
+    assert.deepStrictEqual(switchCommands(loaded.calls), [], time + JSON.stringify(options));
+  });
+});
+
+test("a slot does not run off the generator, or past the inverter's headroom", () => {
+  const generator = bootedImmersion(RIGHT, "02:30");
+  sendVictron(generator, "vebusState", PASSTHRU);
+  generator.runTimers();
+  assert.deepStrictEqual(switchCommands(generator.calls), []);
+
+  const loaded = bootedImmersion(RIGHT, "02:30");
+  const limits = loaded.mod.config.inverter;
+  sendVictron(loaded, "inverterOutput", limits.emergencyLimit - limits.heaterPower);
+  loaded.runTimers();
+  assert.deepStrictEqual(switchCommands(loaded.calls), []);
+});
+
+test("the time switch turning off inside a slot leaves the immersion on", () => {
+  const loaded = bootedImmersion(RIGHT, "02:30", { relayOn: true });
+  const lead = loaded.mod.config.leadRelay.inputTopic;
+  loaded.deliver(lead, { state: true });
+  loaded.deliver(lead, { state: false });
+  assert.deepStrictEqual(switchCommands(loaded.calls), []);
+});
+
+test("the status line shows a slot, and the banner its hours", () => {
+  const loaded = bootedImmersion(RIGHT, "02:30");
+  assert.ok(statusText(loaded.mod).indexOf(", Slot") >= 0);
+  assert.ok(bannerText(loaded.mod).indexOf("Immersion slot: 2 h in every 6, first at 2:00") >= 0);
+
+  setClock(loaded, "05:30");
+  assert.ok(statusText(loaded.mod).indexOf(", Slot") < 0);
+});
