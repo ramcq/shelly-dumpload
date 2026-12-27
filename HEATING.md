@@ -150,11 +150,15 @@ vestibule TRV and replacing with a Danfoss lockshield so guests can't close it.
 |---|---|---|---|---|---|---|
 | 1 | Annex | UFH | `Radiators` | Fixed 35 °C, hyst 0.5 °C | Thermostatic valve | 20.5 / 19.5 °C |
 | 2 | House rads | Radiators | (mixed) | Weather, curve 1.4, shift 0 | ESBE VRG232 + ARA645 | 21 °C, no night reduction |
-| 3 | Atrium | UFH | `Floor` | Fixed 35 °C, hyst 0.5 °C | Manual valve | 20.5 / 19.5 °C |
+| 3 | Atrium | UFH | `Floor` | Fixed 35 °C, hyst 0.5 °C | Thermostatic valve | 20.5 / 19.5 °C |
 
 All three have `Thermostat pump blockade = YES`; circuits 1 and 3 are `Pump only`. Circuits 1
 and 3 are in day mode, so their night temperature applies only on a schedule; circuit 2 is on
 a schedule.
+
+Each floor's manifold has its own thermostatic mixer valve, set to about 35 °C to match the
+Grant. The valve alone limits the floor's water temperature: with the blockade on, the Grant
+runs the pump on the room thermostat, not on the water reaching 35 °C.
 
 The floors call at the day temperature less the hysteresis and stop at the day temperature,
 but the room goes on warming for 1-3 hours after. The hysteresis is small to raise the low
@@ -200,7 +204,11 @@ taking DHW from the buffer while the immersions can do it, except for the towel 
 The entire DHW system is powered from the house DB. One time clock feeds three cylinder stats (2 house, 1 annex) via the DHW Enable relay.
 Each stat directly powers its relevant (one in annex, one in house) pump and zone valve; the zone valve end switch powers a relay in the atrium — the Shelly 1 Mini at 192.168.1.171,
 acting purely as an isolating relay — which switches on a circuit on the UFH controller that runs the
-heat loop pump, powered from the atrium DB. So the heat loop pump runs whenever any heating or DHW zone calls. The
+heat loop pump, powered from the atrium DB. So the heat loop pump runs whenever any heating or
+DHW zone calls.
+
+The main house cylinders have thermostatic blending valves set to 40 °C, so the water can be
+stored hot enough to control legionella and still reach the taps at a safe temperature. The
 annex blending valve is set to 40 °C.
 
 The Grant has no DHW cylinder configured at all, by design:
