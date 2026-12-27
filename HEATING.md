@@ -132,7 +132,7 @@ the real stratification reading.
         ▼                    ▼                    ▼                 ▼
    Circuit 1            Circuit 2            Circuit 3          DHW (unmixed)
    Annex UFH            House rads           Atrium UFH         2 × house cylinder
-   manual blend 35 °C   ESBE mixer, WC       manual blend 35 °C 1 × annex cylinder
+   blended 35 °C        ESBE mixer, WC       blended 35 °C      1 × annex cylinder
 ```
 
 The Fröling's flow also tees straight into the heat loop. The pipe between the tee and the
@@ -148,21 +148,28 @@ vestibule TRV and replacing with a Danfoss lockshield so guests can't close it.
 
 | Circuit | Zone | Emitter | Grant type | Regulation | Blending | Day / night |
 |---|---|---|---|---|---|---|
-| 1 | Annex | UFH | `Radiators` | Fixed 35 °C, hyst 1.0 °C | Manual valve | 20.5 / 18.0 °C |
-| 2 | House rads | Radiators | (mixed) | Weather, curve 1.2, shift 0 | ESBE VRG232 + ARA645 | 21 °C, no night reduction |
-| 3 | Atrium | UFH | `Floor` | Fixed 35 °C, hyst 1.0 °C | Manual valve | 20.5 / 18.0 °C |
+| 1 | Annex | UFH | `Radiators` | Fixed 35 °C, hyst 0.5 °C | Thermostatic valve | 20.5 / 19.5 °C |
+| 2 | House rads | Radiators | (mixed) | Weather, curve 1.4, shift 0 | ESBE VRG232 + ARA645 | 21 °C, no night reduction |
+| 3 | Atrium | UFH | `Floor` | Fixed 35 °C, hyst 0.5 °C | Manual valve | 20.5 / 19.5 °C |
 
-All three on schedule mode with `Thermostat pump blockade = YES`; circuits 1 and 3 are
-`Pump only`.
+All three have `Thermostat pump blockade = YES`; circuits 1 and 3 are `Pump only`. Circuits 1
+and 3 are in day mode, so their night temperature applies only on a schedule; circuit 2 is on
+a schedule.
 
-The house rads have no night reduction and run curve 1.2: on curve 1.1 the house did not
-recover from a setback.
+The floors call at the day temperature less the hysteresis and stop at the day temperature,
+but the room goes on warming for 1-3 hours after. The hysteresis is small to raise the low
+point; the overshoot is heat already in the floor. They have no setback: recovering from one
+put 4-6 hours of underfloor load on the coldest part of the morning.
+
+The house rads have no night reduction. Their curve is steep because the radiators are small
+for the house: it sets the flow they need, and [the heat pump's limits](#heat-pump-limits)
+decide whether they get it.
 
 The Grant assumes circuit 1 is the direct, highest-temperature zone and won't take a
 mixed circuit there. The radiators need a motorised mixer — the buffer can be driven to >70 °C by
 the biomass or the immersions — so they went on circuit 2 and the annex took circuit 1,
 declared as a fixed-temperature `Radiators` circuit while physically being UFH behind a
-manual blending valve.
+thermostatic blending valve.
 
 ### Emitters
 
@@ -287,11 +294,37 @@ three cylinder stats downstream decide whether heat actually moves.
 
 ---
 
+## Heat pump limits
+
+Measured from the heat meter and the Grant's own readings, November and December 2026. The
+radiator and heat pump flows are estimates for 21 °C rooms.
+
+| Outside | House needs | Radiators need | Curve 1.4 asks for | Heat pump flow needed |
+|---|---|---|---|---|
+| 4 °C | 11.5 kW | 44 °C | 46 °C | 51 °C |
+| 0 °C | 14.5 kW | 49 °C | 51 °C | 57 °C |
+| −5 °C | 18 kW | 54 °C | 55-56 °C | over 60 °C |
+
+- **On heat, the heat pump covers the house to about −1 °C.** At full speed it gives
+  16-18 kW around 0 °C.
+- **On flow temperature, it falls short below about 4 °C.** The house takes the heat as fast as
+  it is made, so the flow stalls near 46 °C and the radiators near 38-40 °C. The back-up heater
+  therefore starts at 4 °C.
+- **The plate heat exchanger loses 5 °C at 7 kW and 8 °C at 15 kW.** The Grant aims only 5 °C
+  above the radiator target, so the radiators fall short of it at high load.
+- **A steeper curve adds little below 4 °C.** It lowers COP, and at the current limit heat out
+  is COP times a fixed input, so it can lower the output too.
+
+Grant publishes no capacity table for this model. Its nearest figures are 15.1 kW at −3 °C with
+60 °C flow, about 12.4 kW at −7 °C, and a maximum running current of 29.3 A.
+
+---
+
 ## Commissioning record
 
 From the Air Source Heat Pump Report, 24 July 2026 (test reference REN-003505-23072026).
 
-Commissioned on heat curve 0.6 (now 1.1), max flow 65 °C, heat stop 16 °C. Auxiliary
+Commissioned on heat curve 0.6, max flow 65 °C, heat stop 16 °C. Auxiliary
 heater declared as biomass, 50 kW, bivalent point −1 °C. DHW recorded as third party —
 cylinder thermostat and programmer, 55 °C start, 60 °C stop — with no legionella cycle
 configured. System water untreated, cleaned with MC3 per BS7593. Everything else
