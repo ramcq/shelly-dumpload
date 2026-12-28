@@ -304,8 +304,12 @@ three cylinder stats downstream decide whether heat actually moves.
 
 ## Heat pump limits
 
-Measured from the heat meter and the Grant's own readings, November and December 2026. The
-radiator and heat pump flows are estimates for 21 °C rooms.
+Measured from the heat meter, November and December 2026. The radiator and heat pump flows are
+estimates for 21 °C rooms.
+
+**Do not use the Grant's own output figure for heat or COP.** The heat meter and the buffer
+together account for about 63% of it at every compressor speed. The meter is the one to trust:
+with only the buffer immersions heating, it agrees with their metered power to within 10%.
 
 | Outside | House needs | Radiators need | Curve 1.4 asks for | Heat pump flow needed |
 |---|---|---|---|---|
@@ -313,11 +317,13 @@ radiator and heat pump flows are estimates for 21 °C rooms.
 | 0 °C | 14.5 kW | 49 °C | 51 °C | 57 °C |
 | −5 °C | 18 kW | 54 °C | 55-56 °C | over 60 °C |
 
-- **On heat, the heat pump covers the house to about −1 °C.** At full speed it gives
-  16-18 kW around 0 °C.
-- **On flow temperature, it falls short below about 4 °C.** The house takes the heat as fast as
-  it is made, so the flow stalls near 46 °C and the radiators near 38-40 °C. The back-up heater
+- **The heat pump alone covers the house to about 4-5 °C, not the −1 °C it was designed for.**
+  At full speed it delivers 10-11 kW between −1 and 5 °C, for 6.1-6.5 kW of electricity.
+- **Below that the flow temperature falls short.** The house takes the heat as fast as it is
+  made, so the flow stalls near 46 °C and the radiators near 38-40 °C. The back-up heater
   therefore starts at 4 °C.
+- **COP at the meter is about 3.5 at low speed in mild weather, 3 at half speed and 1.7 flat
+  out.** This includes defrosts and any loss between the heat pump and the meter.
 - **The plate heat exchanger loses 5 °C at 7 kW and 8 °C at 15 kW.** The Grant aims only 5 °C
   above the radiator target, so the radiators fall short of it at high load.
 - **A steeper curve adds little below 4 °C.** It lowers COP, and at the current limit heat out
