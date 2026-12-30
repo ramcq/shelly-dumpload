@@ -173,6 +173,8 @@ Priority, first match wins:
   Available power below `dumpLoad.minSurplus` (100 W) sheds every stage regardless. See
   [CONTROLS.md](CONTROLS.md#dump-loads-together).
 - **Dimmer:** rounded down, changed only by `dumpLoad.minChangePercent` (2%) or more.
+  `dumpLoad.dimmerEnabled: false` keeps it off, for when its SSR or immersion has failed: an
+  output that is on but draws nothing reads as a thermal cutout to the thermal dump.
 - Polls every 5 s. A stage already in position is not commanded.
 
 **What it reads.** Seven Victron subscriptions — `system/0/Ac/PvOnOutput/L1/Power`,

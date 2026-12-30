@@ -73,6 +73,7 @@ let config = {
     heaterPower: 2690,        // W - nominal power per heater (2.69kW)
     minSurplus: 100,          // W - minimum surplus to turn on any load
     batteryHeadroom: 200,     // W - reserve for parasitic loads (Cerbo, BMS) + trickle charge
+    dimmerEnabled: false,     // false leaves immersion 3 off: true once its SSR works
     minChangePercent: 2,      // % - minimum dimmer change to avoid sub-1% jitter
     minChangeTime: 2 * 60 * 1000,  // ms - minimum time between switch state changes (2 minutes)
     maxInverterContribution: 12000, // W - max power inverter can add from battery (12kW limit, leaves 2kW headroom for unexpected loads)
@@ -257,7 +258,8 @@ function updateStatus(event) {
   for (let i = 0; i < state.remoteSwitches.length; i++) {
     loads.push("S" + i + (state.remoteSwitches[i].on ? ":ON" : ":OFF"));
   }
-  loads.push(state.localDimmer.on ? "Dim:" + state.localDimmer.brightness + "%" : "Dim:OFF");
+  loads.push(!config.dumpLoad.dimmerEnabled ? "Dim:DISABLED" :
+             state.localDimmer.on ? "Dim:" + state.localDimmer.brightness + "%" : "Dim:OFF");
   let loadsPart = " [" + loads.join(" ") + "]";
 
   let eventPart = event ? " - " + event : "";
@@ -935,7 +937,8 @@ function calculateDesiredState(available) {
 
   // Allocate Dimmer (variable, up to 100%)
   // Use floor() to bias toward slightly lower dump (trickle charge battery)
-  let dimmerPercent = Math.min(100, (remainingPower / heaterPower) * 100);
+  let dimmerPercent = config.dumpLoad.dimmerEnabled ?
+    Math.min(100, (remainingPower / heaterPower) * 100) : 0;
   if (dimmerPercent >= config.dumpLoad.minChangePercent) {
     desired.dimmerOn = true;
     desired.dimmerBrightness = Math.floor(dimmerPercent);

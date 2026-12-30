@@ -22,6 +22,7 @@ const EXPORTED = [
   "calculateMaxDumpPower",
   "suppressAllLoads",
   "isLoadLocked",
+  "shouldChangeDimmer",
   "isEvcsAutoWithCar",
   "getEvcsHeadroom",
   "applyDesiredState",

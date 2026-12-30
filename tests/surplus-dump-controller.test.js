@@ -13,8 +13,11 @@ const HEATER = 2690; // W, nominal per immersion
 const PRO2PM = "shellypro2pm-ec6260a03d70"; // immersions 1 and 2
 const PRO1PM = "shellypro1pm-5c013b056870"; // immersion 4
 
+// With the dimmer in use, whatever the deployed setting.
 function loadController() {
-  return load(SCRIPT);
+  const loaded = load(SCRIPT);
+  loaded.mod.config.dumpLoad.dimmerEnabled = true;
+  return loaded;
 }
 
 // The on/off value of every Switch.Set this controller published, in order.
@@ -53,6 +56,25 @@ test("surplus allocates sequentially across all three stages", () => {
 
   assert.deepStrictEqual(desired.switches, [true, true, true]);
   assert.ok(desired.intendedPower >= 3 * HEATER);
+});
+
+test("a disabled dimmer stays off and takes no budget", () => {
+  const { mod } = loadController();
+  mod.config.dumpLoad.dimmerEnabled = false;
+  const desired = mod.calculateDesiredState(3 * HEATER + 500);
+
+  assert.deepStrictEqual(desired.switches, [true, true, true]);
+  assert.strictEqual(desired.dimmerOn, false);
+  assert.strictEqual(desired.intendedPower, 3 * HEATER);
+});
+
+test("a dimmer already on is turned off once disabled", () => {
+  const { mod } = loadController();
+  mod.config.dumpLoad.dimmerEnabled = false;
+  mod.state.localDimmer.on = true;
+  mod.state.localDimmer.brightness = 100;
+
+  assert.strictEqual(mod.shouldChangeDimmer(mod.calculateDesiredState(HEATER)), true);
 });
 
 test("two heaters' worth of surplus leaves the third stage off", () => {
