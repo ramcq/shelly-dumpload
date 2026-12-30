@@ -402,9 +402,9 @@ test("a stage never commanded is not locked", () => {
     "a fresh script has moved nothing, so nothing is waiting out a lock");
 });
 
-test("the lock ends at ten minutes", () => {
+test("the lock ends at two minutes", () => {
   const { mod } = loadController();
-  const window = mod.config.dumpLoad.minChangeTime;
+  const window = 2 * 60 * 1000;
 
   assert.strictEqual(mod.isLoadLocked(changedAgo(mod, window - 1000)), true);
   assert.strictEqual(mod.isLoadLocked(changedAgo(mod, window)), false);

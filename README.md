@@ -169,7 +169,7 @@ Priority, first match wins:
   dropped.
 - **Stall:** a stage on, at 200 V or more and 50 W or less, has reached its thermal cutout. It
   stays on and its budget goes to the next stage. Not checked for 30 s after a change.
-- **Minimum change time:** `dumpLoad.minChangeTime` (10 min) per stage, both directions.
+- **Minimum change time:** `dumpLoad.minChangeTime` (2 min) per stage, both directions.
   Available power below `dumpLoad.minSurplus` (100 W) sheds every stage regardless. See
   [CONTROLS.md](CONTROLS.md#dump-loads-together).
 - **Dimmer:** rounded down, changed only by `dumpLoad.minChangePercent` (2%) or more.

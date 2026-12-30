@@ -230,10 +230,12 @@ no script running.
 
 What each script does on its own is in [README.md](README.md).
 
-**Each surplus stage holds its position for ten minutes, either way.** The allocator budgets
-a stage at its nominal power, so a stage must stay put long enough to be measured. Below
-`minSurplus` (100 W available, with the dumps' own draw added back) every stage goes off
-regardless, since that means the battery is carrying the dumps.
+**Each surplus stage holds its position for two minutes, either way.** The allocator budgets
+a stage at its nominal power, so a stage must stay put long enough to be measured. A longer
+hold keeps stages on after the surplus has gone, which drains the battery below the 97%
+target, and then keeps them off while it recharges. Below `minSurplus` (100 W available, with
+the dumps' own draw added back) every stage goes off regardless, since that means the battery
+is carrying the dumps.
 
 **An EVCS in Auto with a car is left headroom to start and to climb.** It starts only once it
 sees its 6 A minimum as surplus, and steps up only on surplus it can see, while the dumps take
