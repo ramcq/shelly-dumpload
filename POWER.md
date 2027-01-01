@@ -23,7 +23,7 @@ load controllers exist.
 | Inverters | 2 × Victron Quattro 48/10000/140-2×100, single phase, parallel |
 | Battery | 5 × BYD Premium LVL 15.4 kWh installed, **3 currently connected** (~46 kWh) |
 | Controller | Cerbo GX, `192.168.1.71`, VRM portal `c0847dc9a794` |
-| AC In 1 | 10 kVA diesel generator |
+| AC In 1 | Diesel generator, FG Wilson P10P2S (2007): 10 kVA / 10 kW prime, single phase |
 | AC In 2 | Wired for a portable 5–6 kW LPG generator, normally unused |
 
 ## Generation
@@ -100,6 +100,31 @@ generator run or a power event. DC-coupled hydro is unaffected, being on the bat
 These numbers are what the shortage thresholds in [CONTROLS.md](CONTROLS.md) are calibrated
 against — particularly the fact that the generator stops charging at 80%.
 
+### Diesel use and the tank gauge
+
+Estimate diesel from energy, at **0.37 L/kWh** of generator output. This comes from the data
+sheet of the similar
+[P11-6S](https://www.hellopro.fr//documentation/pdf_prod/0/3/5/2889971_96ce234f4153d252d90a4c1bc4b6bdee_11336530.pdf);
+none was found for the P10P2S.
+
+| Load | Diesel |
+|---|---|
+| 9.9 kW | 3.6 L/h |
+| 7.4 kW | 2.7 L/h |
+| 5.0 kW | 2.0 L/h |
+
+`tank/20` is set to 1,000 L. Its reading is repeatable but coarse, and its scale is unverified:
+
+- **It moves in steps of 15-18 L**, about 9 hours' running. A test run does not show, and a
+  run of several hours may not.
+- **It falls by about 0.29 L/kWh**, a fifth less than the data sheet implies. Either the tank
+  holds more than 1,000 L, or the sender's range is longer than the fuel is deep.
+- **Do not rely on it to show an empty tank.** If the unused range is at the bottom, the tank
+  is empty at about 22%.
+
+A dip, or a metered fill, settles the scale. If the sender is too long, correct the sensor's
+empty and full values on the Cerbo; change the capacity only if the tank is a different size.
+
 ---
 
 ## Device inventory
@@ -139,7 +164,7 @@ The canonical list. Correct it here and nowhere else.
 | `dcsource/279` | Backup hydro turbine | DC-coupled |
 | `evcharger/40` | EV charging station | Modbus TCP |
 | `generator/0` | Generator start/stop | See above |
-| `tank/20`, `/21` | Diesel, water | |
+| `tank/20`, `/21` | Diesel, water | Diesel scale unverified, see [Diesel use and the tank gauge](#diesel-use-and-the-tank-gauge) |
 | `temperature/100`, `/101`, `/103` | Buffer top, buffer bottom, boiler flow (the boiler's own temperature) | From `dbus-froeling`. On a lost Modbus link the value is held and `/Connected` goes to 0 — see [CONTROLS.md](CONTROLS.md#when-the-fröling-bridge-falls-over) |
 | `digitalinput/102` | Boiler operating contact | `FurnaceStatus`, from `dbus-froeling`. Held with `/Connected` at 0 on a lost Modbus link, as the temperatures are |
 | `digitalinput/104` | Kesselfreigabe release contact | The Fröling's own view of what .164 drives, from `dbus-froeling` |
