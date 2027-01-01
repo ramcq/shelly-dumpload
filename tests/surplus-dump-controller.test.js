@@ -1009,3 +1009,93 @@ test("through the broker: an overload sheds every running stage on the message",
   assert.deepStrictEqual(switchCommands(loaded.published), [false, false, false],
     "the shed waited for the poll, or a stage's status never reached the script");
 });
+
+// ===== Logging and load on the device =====
+
+// A controller below target SOC with everything off, polled until it has settled.
+function settled() {
+  const loaded = loadController();
+  const { mod } = loaded;
+  loaded.statuses["light:0"] = { output: false, brightness: 0, voltage: 230, apower: 0 };
+  loaded.boot();
+  victron(mod, "vebusState", INVERTING);
+  victron(mod, "batterySOC", 90);
+  stagesRunning(mod);
+  mod.config.remoteSwitches.switches.forEach((sw) => {
+    receive(mod, sw.deviceId, sw.switchId, false);
+  });
+  captureLog(() => mod.checkSystemState());
+  return loaded;
+}
+
+test("readings that change no decision are not logged", () => {
+  const { mod } = settled();
+
+  const log = captureLog(() => {
+    for (let i = 0; i < 12; i++) {
+      advanceClock(5000);
+      victron(mod, "solarPower", 8000 + i);
+      victron(mod, "inverterOutput", 500 + i);
+      mod.checkSystemState();
+    }
+  });
+
+  assert.strictEqual(log, "");
+});
+
+test("a change of load is logged once with what it was decided from", () => {
+  const { mod } = settled();
+  mod.config.dumpLoad.dimmerEnabled = false;
+  victron(mod, "batterySOC", 97);
+  victron(mod, "solarPower", 8000);
+  victron(mod, "acConsumption", 5000);
+
+  const lines = captureLog(() => mod.checkSystemState()).split("\n")
+    .filter((l) => l.indexOf("Changing:") !== -1);
+
+  assert.strictEqual(lines.length, 1);
+  ["S0 ON", "Surplus control", "SOC 97%", "solar 8000", "AC load 5000"].forEach((part) => {
+    assert.ok(lines[0].indexOf(part) !== -1, part + " missing from: " + lines[0]);
+  });
+});
+
+test("a stage held by its lock is logged when the hold starts and ends", () => {
+  const { mod } = settled();
+  mod.config.dumpLoad.dimmerEnabled = false;
+  mod.state.remoteSwitches[0].lastChangeUptime = changedAgo(mod, 60 * 1000);
+
+  const poll = () => captureLog(() => mod.applyDesiredState(mod.calculateDesiredState(200), "x"));
+
+  assert.ok(poll().indexOf("Held: S0 locked OFF") !== -1);
+  assert.strictEqual(poll(), "");
+  advanceClock(60 * 1000);
+  mod.refreshUptime();
+  assert.ok(poll().indexOf("Held: none") !== -1);
+});
+
+test("the status follows a mode change at once and readings every 30 seconds", () => {
+  const { mod } = settled();
+  const shown = mod.state.statusUptime;
+
+  advanceClock(25 * 1000);
+  mod.checkSystemState();
+  assert.strictEqual(mod.state.statusUptime, shown, "readings alone wait");
+
+  advanceClock(5 * 1000);
+  mod.checkSystemState();
+  assert.strictEqual(mod.state.statusUptime, shown + 30 * 1000);
+
+  advanceClock(5 * 1000);
+  victron(mod, "vebusState", 8);
+  captureLog(() => mod.checkSystemState());
+  assert.strictEqual(mod.state.statusUptime, shown + 35 * 1000, "a mode change does not");
+});
+
+test("topics only the wildcards deliver are dropped before parsing", () => {
+  const { mod } = loadController();
+  const log = captureLog(() => {
+    mod.processMqttMessage("N/" + PORTAL + "/evcharger/40/Session/Time", "not json");
+    mod.processMqttMessage(PRO2PM + "/status/wifi", "not json");
+  });
+  assert.strictEqual(log, "");
+});

@@ -82,6 +82,7 @@ let config = {
 
   // Timing settings
   checkInterval: 5 * 1000,    // 5 seconds in milliseconds
+  statusInterval: 30 * 1000,  // ms - between status updates when only the readings moved
 
   // MQTT.subscribe only takes effect after returning to the main loop
   initialKeepaliveDelay: 1000,  // ms - after subscribing, before asking for a republish
@@ -141,6 +142,9 @@ let state = {
 
   // Control state
   rpcIdCounter: 0,
+  lastHeld: "",              // Stages last logged as locked or stalled
+  statusKey: null,           // Mode and loads last shown, without the readings
+  statusUptime: 0,           // Uptime of the last status update
 
   // Timer
   timerId: null
@@ -155,6 +159,18 @@ for (let i = 0; i < config.remoteSwitches.switches.length; i++) {
     statusReceived: false,
     lastChangeUptime: null
   });
+}
+
+// Full topic to stage index, and to config.victron key. Built once: a lookup on every message.
+let switchTopics = {};
+let victronTopics = {};
+
+for (let i = 0; i < config.remoteSwitches.switches.length; i++) {
+  let sw = config.remoteSwitches.switches[i];
+  switchTopics[sw.deviceId + "/status/switch:" + sw.switchId] = i;
+}
+for (let key in config.victron) {
+  victronTopics["N/" + config.cerbo.portalId + "/" + config.victron[key]] = key;
 }
 
 // ===== Elapsed time =====
@@ -233,14 +249,9 @@ function getVebusStateString(vebusState) {
   return "Unknown(" + vebusState + ")";
 }
 
-// Update the status display
+// Update the status display: at once when the mode or a load changes, otherwise every
+// statusInterval. Only a change is logged.
 function updateStatus(event) {
-  let modePart = config.dryRun ? "[DRY-RUN] " : "";
-  let socPart = "SOC:" + state.batterySOC.toFixed(0) + "%";
-  let solarPart = " Solar:" + state.solarPower.toFixed(0) + "W";
-  let dcHydroPart = state.dcHydroPower > 0 ? " DC Hydro:" + state.dcHydroPower.toFixed(0) + "W" : "";
-  let availPart = " Avail:" + state.availablePower.toFixed(0) + "W";
-
   // "?" until the VE.Bus state has been received
   let vePart = " VE:" +
     (state.vebusReceived ? getVebusStateString(state.vebusState) : "?");
@@ -250,9 +261,6 @@ function updateStatus(event) {
     evPart = " EV:" + getEvStatusString(state.evChargerStatus) +
       "(" + getEvModeString(state.evChargerMode) + ")";
   }
-
-  let dumpPower = getDumpLoadPower();
-  let dumpPart = " Dump:" + dumpPower.toFixed(0) + "W";
 
   let loads = [];
   for (let i = 0; i < state.remoteSwitches.length; i++) {
@@ -264,9 +272,24 @@ function updateStatus(event) {
 
   let eventPart = event ? " - " + event : "";
 
-  let statusMessage = modePart + socPart + solarPart + dcHydroPart + availPart + vePart + evPart + dumpPart + loadsPart + eventPart;
+  let key = vePart + evPart + loadsPart + eventPart;
+  let changed = key !== state.statusKey;
+  if (!changed && state.nowUptime - state.statusUptime < config.statusInterval) {
+    return;
+  }
+  state.statusKey = key;
+  state.statusUptime = state.nowUptime;
 
-  logDebug("Status: " + statusMessage);
+  let statusMessage = (config.dryRun ? "[DRY-RUN] " : "") +
+    "SOC:" + state.batterySOC.toFixed(0) + "%" +
+    " Solar:" + state.solarPower.toFixed(0) + "W" +
+    (state.dcHydroPower > 0 ? " DC Hydro:" + state.dcHydroPower.toFixed(0) + "W" : "") +
+    " Avail:" + state.availablePower.toFixed(0) + "W" + vePart + evPart +
+    " Dump:" + getDumpLoadPower().toFixed(0) + "W" + loadsPart + eventPart;
+
+  if (changed) {
+    logDebug("Status: " + statusMessage);
+  }
 
   if (handles.status) {
     try {
@@ -344,118 +367,74 @@ function finishSetup() {
 
 // ===== MQTT connection and message handling =====
 function processMqttMessage(topic, message) {
-  if (message.length === 0) {
-    logDebug("Empty message for topic: " + topic);
+  // The wildcards deliver other topics too: drop those before parsing
+  let index = switchTopics[topic];
+  let key = victronTopics[topic];
+  if ((index === undefined && key === undefined) || message.length === 0) {
     return;
   }
-
-  // The overload fast path commands stages from here
-  refreshUptime();
 
   try {
     let payload = JSON.parse(message);
 
-    // Remote switch status: match the exact topic, the device wildcard delivers others too
-    for (let i = 0; i < config.remoteSwitches.switches.length; i++) {
-      let sw = config.remoteSwitches.switches[i];
-
-      if (topic !== sw.deviceId + "/status/switch:" + sw.switchId) {
-        continue;
-      }
-
-      if (payload.output !== undefined) {
-        state.remoteSwitches[i].on = Boolean(payload.output);
-      }
-      if (payload.voltage !== undefined) {
-        state.remoteSwitches[i].voltage = parseFloat(payload.voltage);
-      }
-      if (payload.apower !== undefined) {
-        state.remoteSwitches[i].power = parseFloat(payload.apower);
-      }
-
-      state.remoteSwitches[i].statusReceived = true;
-
-      logDebug(sw.name + ": on=" + state.remoteSwitches[i].on +
-              ", voltage=" + state.remoteSwitches[i].voltage + "V" +
-              ", power=" + state.remoteSwitches[i].power + "W");
-      return;
-    }
-
-    // Handle Victron Cerbo GX messages
-    let topicPrefix = "N/" + config.cerbo.portalId + "/";
-    if (topic.indexOf(topicPrefix) !== 0)
-      return;
-
-    let relativeTopic = topic.substring(topicPrefix.length);
-
-    if (!payload.hasOwnProperty("value") || payload.value === null) {
-      logDebug("Ignoring message with null value");
-      return;
-    }
-
-    // Update solar power
-    if (relativeTopic === config.victron.solarPower) {
-      state.solarPower = parseFloat(payload.value);
-    }
-
-    // Update DC hydro power
-    if (relativeTopic === config.victron.dcHydroPower) {
-      state.dcHydroPower = parseFloat(payload.value);
-    }
-
-    // Update AC consumption
-    if (relativeTopic === config.victron.acConsumption) {
-      state.acConsumption = parseFloat(payload.value);
-    }
-
-    // Update EVCS power
-    if (relativeTopic === config.victron.evChargerPower) {
-      state.evChargerPower = parseFloat(payload.value);
-    }
-
-    // Update EVCS status
-    if (relativeTopic === config.victron.evChargerStatus) {
-      state.evChargerStatus = parseInt(payload.value);
-      logDebug("EVCS status updated: " + state.evChargerStatus +
-              " (" + getEvStatusString(state.evChargerStatus) + ")");
-    }
-
-    // Update EVCS mode
-    if (relativeTopic === config.victron.evChargerMode) {
-      state.evChargerMode = parseInt(payload.value);
-      logDebug("EVCS mode updated: " + state.evChargerMode +
-              " (" + getEvModeString(state.evChargerMode) + ")");
-    }
-
-    // Update battery SOC
-    if (relativeTopic === config.victron.batterySOC) {
-      state.batterySOC = parseFloat(payload.value);
-    }
-
-    // Update VE.Bus state
-    if (relativeTopic === config.victron.vebusState) {
-      state.vebusState = parseInt(payload.value);
-      logDebug("VE.Bus state updated: " + state.vebusState + " (" + getVebusStateString(state.vebusState) + ")");
-
-      if (!state.vebusReceived) {
-        state.vebusReceived = true;
-        console.log("VE.Bus state received: " + getVebusStateString(state.vebusState));
-      }
-    }
-
-    // Update inverter output - with fast-path emergency suppression
-    if (relativeTopic === config.victron.inverterOutput) {
-      state.inverterOutput = parseFloat(payload.value);
-
-      // Runs before every stage has reported: shedding needs no status
-      if (state.inverterOutput > config.dumpLoad.emergencyInverterLimit) {
-        logDebug("EMERGENCY: Inverter output " + state.inverterOutput.toFixed(0) +
-                "W exceeds " + config.dumpLoad.emergencyInverterLimit + "W limit - suppressing all loads");
-        suppressAllLoads("Inverter overload protection");
-      }
+    if (index !== undefined) {
+      updateRemoteSwitch(index, payload);
+    } else if (payload.value !== undefined && payload.value !== null) {
+      updateVictronReading(key, payload.value);
     }
   } catch (e) {
     console.log("Error processing MQTT message: " + e.message);
+  }
+}
+
+function updateRemoteSwitch(index, payload) {
+  let stage = state.remoteSwitches[index];
+  let wasOn = stage.on;
+
+  if (payload.output !== undefined) {
+    stage.on = Boolean(payload.output);
+  }
+  if (payload.voltage !== undefined) {
+    stage.voltage = parseFloat(payload.voltage);
+  }
+  if (payload.apower !== undefined) {
+    stage.power = parseFloat(payload.apower);
+  }
+
+  if (!stage.statusReceived || stage.on !== wasOn) {
+    logDebug(config.remoteSwitches.switches[index].name + " reports " +
+             (stage.on ? "ON" : "OFF") + ", " + stage.voltage + "V, " + stage.power + "W");
+  }
+  stage.statusReceived = true;
+}
+
+// key is the reading's name in config.victron
+function updateVictronReading(key, value) {
+  if (key === "solarPower") {
+    state.solarPower = parseFloat(value);
+  } else if (key === "dcHydroPower") {
+    state.dcHydroPower = parseFloat(value);
+  } else if (key === "acConsumption") {
+    state.acConsumption = parseFloat(value);
+  } else if (key === "evChargerPower") {
+    state.evChargerPower = parseFloat(value);
+  } else if (key === "evChargerStatus") {
+    state.evChargerStatus = parseInt(value);
+  } else if (key === "evChargerMode") {
+    state.evChargerMode = parseInt(value);
+  } else if (key === "batterySOC") {
+    state.batterySOC = parseFloat(value);
+  } else if (key === "vebusState") {
+    state.vebusState = parseInt(value);
+    state.vebusReceived = true;
+  } else if (key === "inverterOutput") {
+    state.inverterOutput = parseFloat(value);
+
+    // Fast path, without waiting for the poll or for every stage to have reported
+    if (state.inverterOutput > config.dumpLoad.emergencyInverterLimit) {
+      refreshUptime();
+      suppressAllLoads("Inverter overload protection");
+    }
   }
 }
 
@@ -560,7 +539,6 @@ function sendKeepalive(suppressRepublish) {
   }
 
   MQTT.publish(keepaliveTopic, payload, 1, false);
-  logDebug("Sent keepalive" + (suppressRepublish ? " (suppress-republish)" : ""));
 }
 
 function resetMqttData() {
@@ -686,11 +664,6 @@ function updateLocalDimmerState() {
     state.localDimmer.brightness = lightStatus.brightness || 0;
     state.localDimmer.voltage = lightStatus.voltage || 0;
     state.localDimmer.power = lightStatus.apower || 0;
-
-    logDebug("Light state: on=" + state.localDimmer.on +
-            ", brightness=" + state.localDimmer.brightness + "%" +
-            ", voltage=" + state.localDimmer.voltage + "V" +
-            ", power=" + state.localDimmer.power + "W");
   } else {
     console.log("Warning: Could not get light status");
   }
@@ -698,7 +671,7 @@ function updateLocalDimmerState() {
 
 // ===== Remote device control via MQTT RPC =====
 // index is the position in config.remoteSwitches.switches
-function sendRemoteSwitchCommand(index, turnOn, reason) {
+function sendRemoteSwitchCommand(index, turnOn) {
   if (!state.mqttConnected) {
     logDebug("Cannot send RPC command: MQTT not connected");
     return;
@@ -716,16 +689,10 @@ function sendRemoteSwitchCommand(index, turnOn, reason) {
     }
   });
 
-  logDebug("Sending RPC to " + sw.name + " (" + sw.deviceId +
-          " switch:" + sw.switchId + "): " + (turnOn ? "ON" : "OFF") + " - " + reason);
-
   MQTT.publish(sw.deviceId + "/rpc", payload, 1, false);
 }
 
 function setLocalDimmer(turnOn, brightness, reason) {
-  logDebug("Setting local dimmer: " + (turnOn ? "ON" : "OFF") +
-          " brightness=" + brightness + "% - " + reason);
-
   Shelly.call(
     "Light.Set",
     { id: 0, on: turnOn, brightness: brightness },
@@ -809,7 +776,6 @@ function calculateAvailablePower(useActualDumpPower) {
   if (isEvcsAutoWithCar()) {
     let evHeadroom = getEvcsHeadroom();
     available -= evHeadroom;
-    logDebug("EVCS in auto, leaving " + evHeadroom.toFixed(0) + "W headroom");
   }
 
   // Battery headroom, except while the EVCS charges: it takes the trickle instead
@@ -818,10 +784,6 @@ function calculateAvailablePower(useActualDumpPower) {
   }
 
   state.availablePower = available;
-
-  logDebug("Available power: " + state.availablePower.toFixed(0) + "W (using " +
-          (useActualDumpPower ? "actual" : "intended") + " dump power: " +
-          dumpPower.toFixed(0) + "W)");
 
   return state.availablePower;
 }
@@ -840,15 +802,6 @@ function calculateMaxDumpPower(useActualDumpPower) {
   // Calculate maximum dump power that keeps inverter within limit
   // Can be negative if base load already exceeds limit (will safely disable all loads)
   let maxDumpPower = config.dumpLoad.maxInverterContribution - baseInverterContribution;
-
-  logDebug("Max dump calc: solar=" + state.solarPower.toFixed(0) + "W" +
-          ", dcHydro=" + state.dcHydroPower.toFixed(0) + "W (DC, via inverter)" +
-          ", acConsumption=" + state.acConsumption.toFixed(0) + "W" +
-          ", dumpPower=" + dumpPower.toFixed(0) + "W (" + (useActualDumpPower ? "actual" : "intended") + ")" +
-          ", baseLoad=" + baseLoad.toFixed(0) + "W" +
-          ", baseInverterContrib=" + baseInverterContribution.toFixed(0) + "W" +
-          ", maxDumpPower=" + maxDumpPower.toFixed(0) + "W" +
-          ", limit=" + config.dumpLoad.maxInverterContribution + "W");
 
   return maxDumpPower;
 }
@@ -882,7 +835,8 @@ function calculateDesiredState(available) {
     switches: [],  // Remote switches, one per configured stage
     dimmerOn: false,
     dimmerBrightness: 0,
-    intendedPower: 0
+    intendedPower: 0,
+    held: []       // Stages locked or stalled, for the log
   };
 
   for (let i = 0; i < state.remoteSwitches.length; i++) {
@@ -891,7 +845,6 @@ function calculateDesiredState(available) {
 
   // If available power is below minimum, turn everything off
   if (available < config.dumpLoad.minSurplus) {
-    logDebug("Available power below minimum, all loads OFF");
     return desired;
   }
 
@@ -911,7 +864,7 @@ function calculateDesiredState(available) {
     if (stalled) {
       // Stalled takes priority - load is ON but not consuming power
       desired.switches[i] = true;
-      logDebug("Switch " + i + " stalled - keeping ON but not consuming budget");
+      desired.held.push("S" + i + " stalled");
     } else if (locked) {
       // Load is locked - keep current state
       desired.switches[i] = state.remoteSwitches[i].on;
@@ -920,10 +873,10 @@ function calculateDesiredState(available) {
         // Locked ON - consume budget (nominal power)
         remainingPower -= heaterPower;
         intendedPower += heaterPower;
-        logDebug("Switch " + i + " locked ON, consuming " + heaterPower + "W from budget");
+        desired.held.push("S" + i + " locked ON");
       } else {
         // Locked OFF - skip allocation, next switch gets the power
-        logDebug("Switch " + i + " locked OFF, skipping allocation");
+        desired.held.push("S" + i + " locked OFF");
       }
     } else {
       // Normal allocation
@@ -945,73 +898,70 @@ function calculateDesiredState(available) {
     if (!isLoadStalled(state.localDimmer, state.localDimmer.lastChangeUptime)) {
       intendedPower += (desired.dimmerBrightness / 100) * heaterPower;
     } else {
-      logDebug("Dimmer stalled - keeping ON but not consuming budget");
+      desired.held.push("dimmer stalled");
     }
   }
 
   desired.intendedPower = intendedPower;
 
-  let allocation = [];
-  for (let i = 0; i < desired.switches.length; i++) {
-    allocation.push("Switch" + i + "=" + (desired.switches[i] ? "ON" : "OFF"));
-  }
-
-  logDebug("Allocation: " + allocation.join(", ") +
-          ", Dimmer=" + (desired.dimmerOn ? desired.dimmerBrightness + "%" : "OFF") +
-          ", intended=" + intendedPower.toFixed(0) + "W" +
-          ", unused=" + Math.max(0, remainingPower - (dimmerPercent/100 * heaterPower)).toFixed(0) + "W");
-
   return desired;
 }
 
 function applyDesiredState(desired, reason) {
-  let actualDumpPower = getDumpLoadPower();
   let previousIntended = state.intendedDumpPower;
 
   // Update intended dump power (for next calculation cycle)
   state.intendedDumpPower = desired.intendedPower;
 
-  // Log the power flow: previous intended -> new intended, and compare to actual
-  logDebug("Dump power: actual=" + actualDumpPower.toFixed(0) + "W, " +
-          "intended(prev)=" + previousIntended.toFixed(0) + "W -> " +
-          "intended(new)=" + desired.intendedPower.toFixed(0) + "W");
-
-  // DRY-RUN MODE: Log what we would do but don't actually control
-  if (config.dryRun) {
-    let changes = [];
-
-    for (let i = 0; i < state.remoteSwitches.length; i++) {
-      if (desired.switches[i] !== state.remoteSwitches[i].on) {
-        changes.push("Switch" + i + " -> " + (desired.switches[i] ? "ON" : "OFF"));
-      }
-    }
-
-    if (shouldChangeDimmer(desired)) {
-      if (desired.dimmerOn) {
-        changes.push("Dimmer -> " + desired.dimmerBrightness + "%");
-      } else {
-        changes.push("Dimmer -> OFF");
-      }
-    }
-
-    if (changes.length > 0) {
-      console.log("[DRY-RUN] Would change: " + changes.join(", ") + " (" + reason + ")");
-    }
-
-    return;  // Don't actually control in dry-run mode
+  // A stage kept from its allocation is a decision too: log it when the set changes
+  let held = desired.held ? desired.held.join(", ") : "";
+  if (held !== state.lastHeld) {
+    state.lastHeld = held;
+    logDebug("Held: " + (held || "none"));
   }
 
-  // NORMAL MODE: Actually control the loads
+  let changes = [];
+  for (let i = 0; i < state.remoteSwitches.length; i++) {
+    if (desired.switches[i] !== state.remoteSwitches[i].on) {
+      changes.push("S" + i + " " + (desired.switches[i] ? "ON" : "OFF"));
+    }
+  }
+  let changeDimmer = shouldChangeDimmer(desired);
+  if (changeDimmer) {
+    changes.push("dimmer " + (desired.dimmerOn ? desired.dimmerBrightness + "%" : "OFF"));
+  }
+
+  if (changes.length === 0) {
+    return;
+  }
+
+  // Everything the decision was made from, once per decision
+  logDebug((config.dryRun ? "Would change: " : "Changing: ") + changes.join(", ") +
+           " - " + reason +
+           " | SOC " + state.batterySOC + "%" +
+           ", solar " + state.solarPower.toFixed(0) +
+           ", DC hydro " + state.dcHydroPower.toFixed(0) +
+           ", AC load " + state.acConsumption.toFixed(0) +
+           ", inverter " + state.inverterOutput.toFixed(0) +
+           ", EV " + state.evChargerPower.toFixed(0) +
+           ", dumps " + getDumpLoadPower().toFixed(0) +
+           ", intended " + previousIntended.toFixed(0) + " -> " +
+           desired.intendedPower.toFixed(0) + " W");
+
+  if (config.dryRun) {
+    return;
+  }
+
   // Control remote switches
   for (let i = 0; i < state.remoteSwitches.length; i++) {
     if (desired.switches[i] !== state.remoteSwitches[i].on) {
-      sendRemoteSwitchCommand(i, desired.switches[i], reason);
+      sendRemoteSwitchCommand(i, desired.switches[i]);
       state.remoteSwitches[i].lastChangeUptime = state.nowUptime;
     }
   }
 
   // Control Dimmer
-  if (shouldChangeDimmer(desired)) {
+  if (changeDimmer) {
     setLocalDimmer(desired.dimmerOn, desired.dimmerBrightness, reason);
     state.localDimmer.lastChangeUptime = state.nowUptime;
   }
@@ -1063,7 +1013,6 @@ function checkSystemState() {
   if (state.vebusState !== 9) {
     // "Unknown" until the VE.Bus state has been received
     let veName = state.vebusReceived ? getVebusStateString(state.vebusState) : "Unknown";
-    logDebug("VE.Bus not inverting (" + veName + "), suppressing all dump loads");
     suppressAllLoads("VE.Bus " + veName);
     updateStatus("VE " + veName);
     return;
@@ -1071,8 +1020,6 @@ function checkSystemState() {
 
   // PRIORITY 2: Low SOC protection
   if (state.batterySOC > 0 && state.batterySOC < config.soc.targetSOC) {
-    logDebug("Battery SOC below target (" + state.batterySOC + "% < " +
-            config.soc.targetSOC + "%), suppressing loads");
     suppressAllLoads("Low SOC");
     updateStatus("Low SOC");
     return;
@@ -1080,7 +1027,6 @@ function checkSystemState() {
 
   // PRIORITY 3: EVCS in auto with a car - surplus control, never max dump
   if (isEvcsAutoWithCar()) {
-    logDebug("EVCS in auto - using normal surplus control (SOC: " + state.batterySOC + "%)");
     controlDumpLoads(false);  // Normal mode with EVCS headroom
     updateStatus("EV auto mode");
     return;
@@ -1089,8 +1035,6 @@ function checkSystemState() {
   // PRIORITY 4: High SOC protection (overcharge)
   // Run dumps at maximum safe level (up to inverter discharge limit)
   if (state.batterySOC > config.soc.targetSOC) {
-    logDebug("Battery SOC above target (" + state.batterySOC + "% > " +
-            config.soc.targetSOC + "%), enabling dump loads with inverter limit");
     controlDumpLoads(true);  // Dump max mode - run up to inverter limit
     updateStatus("High SOC - Max dump");
     return;

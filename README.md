@@ -176,6 +176,9 @@ Priority, first match wins:
   `dumpLoad.dimmerEnabled: false` keeps it off, for when its SSR or immersion has failed: an
   output that is on but draws nothing reads as a thermal cutout to the thermal dump.
 - Polls every 5 s. A stage already in position is not commanded.
+- **Status and log:** the status line updates when the mode or a load changes, otherwise every
+  `statusInterval` (30 s). The log records each change of load with the readings it was decided
+  from, and each stage starting or ending a hold, not every poll or message.
 
 **What it reads.** Seven Victron subscriptions — `system/0/Ac/PvOnOutput/L1/Power`,
 `dcsource/279/Dc/0/Power`, `system/0/Ac/ConsumptionOnOutput/L1/Power`, `evcharger/40/#`,
