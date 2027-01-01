@@ -16,6 +16,7 @@ is deployed. Every *why* — the reason for a threshold, the alternative rejecte
 | `CONTROLS.md` | two or more devices interacting, or any reason the site behaves as it does |
 | `POWER.md` | the electrical installation, or the device inventory |
 | `HEATING.md` | the heat plant |
+| `HISTORY.md` | where past readings are logged, and how to query them |
 | `GLOSSARY.md` | what a word means |
 | `docs/adr/` | a decision, with what was rejected and what it cost |
 
@@ -52,8 +53,9 @@ Several sessions work in this repo at once: make changes in a worktree, not the 
 `Script.List` on a device is the record of what is running there. The documents keep no second
 copy.
 
-The site: `tools/site-status.py` for live readings, `tools/vrm-history.py` for history. Both
-reach the site LAN over the user's VPN; when nothing answers, ask the user to bring it up.
+The site: `tools/site-status.py` for live readings. For history, `HISTORY.md` says whether to ask
+the emoncms feeds or VRM (`tools/vrm-history.py`). The site LAN is reached over the user's VPN; when
+nothing answers, ask the user to bring it up.
 
 Review reads `CODING_STANDARDS.md` as well as this file.
 

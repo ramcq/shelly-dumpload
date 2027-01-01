@@ -17,6 +17,7 @@ This file describes each script and how it is deployed. The reasons are elsewher
 | [POWER.md](POWER.md) | The electrical installation: generation, battery, inverters, generator settings, power flow, the device inventory |
 | [HEATING.md](HEATING.md) | The heating plant: heat pump, biomass boiler, buffer, zones, wiring, commissioning |
 | [CONTROLS.md](CONTROLS.md) | The system as a whole: shortage, who decides it, what each actuator does, and why |
+| [HISTORY.md](HISTORY.md) | Logged history: the emoncms feeds, VRM, which to use and how to query them |
 | [GLOSSARY.md](GLOSSARY.md) | The glossary |
 | [docs/adr/](docs/adr) | One decision each: what was chosen, what was rejected, and what that cost |
 | [docs/](docs) | The archive: incident write-ups and equipment manuals |
